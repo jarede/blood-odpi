@@ -489,6 +489,150 @@ int32_t blood_ora_stmt_execute_many(
     uint64_t *out_err_len
 );
 
+int32_t blood_ora_stmt_execute_many_ext(
+    uint64_t stmt,
+    uint32_t num_iters,
+    uint32_t mode_flags,
+    uint64_t *out_rows_affected,
+    uint32_t *out_row_counts_len,
+    uint32_t *out_error_count,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_get_batch_row_counts(
+    uint64_t stmt,
+    uint64_t *out_counts,
+    size_t out_counts_cap,
+    uint64_t *out_len,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_get_batch_error(
+    uint64_t stmt,
+    uint32_t idx,
+    uint32_t *out_offset,
+    int32_t *out_ora_code,
+    uint8_t *msg_buf,
+    size_t msg_buf_len,
+    uint64_t *out_msg_len,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+/* ---- Variables (OUT / IN OUT / RETURNING INTO / SYS_REFCURSOR) ---- */
+
+int32_t blood_ora_var_new_i64(
+    uint64_t conn, uint64_t *out_var,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+);
+
+int32_t blood_ora_var_new_f64(
+    uint64_t conn, uint64_t *out_var,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+);
+
+int32_t blood_ora_var_new_str(
+    uint64_t conn, uint32_t max_bytes, uint64_t *out_var,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+);
+
+int32_t blood_ora_var_new_cursor(
+    uint64_t conn, uint64_t *out_var,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+);
+
+int32_t blood_ora_var_set_i64(
+    uint64_t var, int64_t val,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+);
+
+int32_t blood_ora_var_set_f64(
+    uint64_t var, double val,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+);
+
+int32_t blood_ora_var_set_str(
+    uint64_t var, const uint8_t *val, size_t val_len,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+);
+
+int32_t blood_ora_var_set_null(
+    uint64_t var,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_bind_var(
+    uint64_t stmt, uint32_t pos, uint64_t var,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_bind_var_by_name(
+    uint64_t stmt, const uint8_t *name, size_t name_len, uint64_t var,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+);
+
+int32_t blood_ora_var_get_i64(
+    uint64_t var, int32_t *out_is_null, int64_t *out_val,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+);
+
+int32_t blood_ora_var_get_f64(
+    uint64_t var, int32_t *out_is_null, double *out_val,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+);
+
+int32_t blood_ora_var_get_str(
+    uint64_t var, int32_t *out_is_null,
+    uint8_t *val_buf, size_t val_buf_len, uint64_t *out_len,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+);
+
+int32_t blood_ora_var_get_cursor(
+    uint64_t var, int32_t *out_is_null, uint64_t *out_stmt,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+);
+
+void blood_ora_var_close(uint64_t var);
+
+/* ---- Oracle Collection Object Binds (e.g. SYS.ODCINUMBERLIST) ---- */
+
+int32_t blood_ora_stmt_bind_i64_collection(
+    uint64_t stmt, uint32_t pos,
+    const uint8_t *type_name, size_t type_name_len,
+    const int64_t *vals, size_t count,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_bind_i64_collection_by_name(
+    uint64_t stmt, const uint8_t *name, size_t name_len,
+    const uint8_t *type_name, size_t type_name_len,
+    const int64_t *vals, size_t count,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_bind_str_collection(
+    uint64_t stmt, uint32_t pos,
+    const uint8_t *type_name, size_t type_name_len,
+    const uint8_t *flat_bytes, size_t flat_len,
+    const uint32_t *offsets, size_t offsets_len,
+    const uint32_t *lengths, size_t lengths_len,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_bind_str_collection_by_name(
+    uint64_t stmt, const uint8_t *name, size_t name_len,
+    const uint8_t *type_name, size_t type_name_len,
+    const uint8_t *flat_bytes, size_t flat_len,
+    const uint32_t *offsets, size_t offsets_len,
+    const uint32_t *lengths, size_t lengths_len,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+);
+
 uint64_t blood_ora_now_ns(void);
 
 #ifdef __cplusplus

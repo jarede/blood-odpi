@@ -242,6 +242,118 @@ pub fn run_live_tests(cfg: Config) -> u8 needs { OracleSys, std.sys.Stdio } fail
         }
         log_live("[live] exact NUMBER, 40KB CLOB/BLOB fetch, TIMESTAMP/TZ, ROWID, col_info: ok")
         log_live("[live] phase 2 PASSED")
+
+        // Phase 3 tests (v0.4.0): PL/SQL OUT/IN OUT, RETURNING INTO, SYS_REFCURSOR, Collections, batch_errors + rowcounts
+        log_live("[live] starting phase 3 tests (v0.4.0)")
+        let tbl3 = "test_ocb_p3_tmp"
+        drop_table_quiet(c1, tbl3)
+        let _ = c1.exec_dml("CREATE TABLE $tbl3 (id NUMBER PRIMARY KEY, label VARCHAR2(64))")?
+        defer drop_table_quiet(c1, tbl3)
+
+        // 1. PL/SQL anonymous block with IN, OUT, IN OUT Vars
+        {
+            let v_out = c1.new_var_i64()?
+            defer v_out.close()
+            let v_inout = c1.new_var_str(128u32)?
+            defer v_inout.close()
+            v_inout.set_str("blood")?
+
+            let pl = c1.prepare("BEGIN :res := :a + :b; :msg := UPPER(:msg) || '-OK'; END;")?
+            defer pl.close()
+            pl.bind_var_by_name(":res", v_out)?
+            pl.bind_i64_by_name(":a", 19i64)?
+            pl.bind_i64_by_name(":b", 23i64)?
+            pl.bind_var_by_name(":msg", v_inout)?
+            let _ = pl.execute()?
+
+            assert (v_out.get_i64()? ?? 0i64) == 42i64
+            assert (v_inout.get_str()? ?? "") == "BLOOD-OK"
+        }
+        log_live("[live] PL/SQL OUT / IN OUT vars: ok")
+
+        // 2. INSERT ... RETURNING INTO
+        {
+            let r_id = c1.new_var_i64()?
+            defer r_id.close()
+            let r_lbl = c1.new_var_str(64u32)?
+            defer r_lbl.close()
+
+            let ins_ret = c1.prepare("INSERT INTO $tbl3 (id, label) VALUES (:id, :lbl) RETURNING id, label INTO :out_id, :out_lbl")?
+            defer ins_ret.close()
+            ins_ret.bind_i64_by_name(":id", 10i64)?
+            ins_ret.bind_str_by_name(":lbl", "returned-row")?
+            ins_ret.bind_var_by_name(":out_id", r_id)?
+            ins_ret.bind_var_by_name(":out_lbl", r_lbl)?
+            let _ = ins_ret.execute()?
+
+            assert (r_id.get_i64()? ?? 0i64) == 10i64
+            assert (r_lbl.get_str()? ?? "") == "returned-row"
+        }
+        log_live("[live] INSERT ... RETURNING INTO: ok")
+
+        // 3. SYS_REFCURSOR fetch via Var.get_cursor()
+        {
+            let v_cur = c1.new_var_cursor()?
+            defer v_cur.close()
+            let rc_stmt = c1.prepare("BEGIN OPEN :c FOR SELECT id, label FROM $tbl3 ORDER BY id; END;")?
+            defer rc_stmt.close()
+            rc_stmt.bind_var_by_name(":c", v_cur)?
+            let _ = rc_stmt.execute()?
+
+            if v_cur.get_cursor()? is .Some(cur) {
+                defer cur.close()
+                assert cur.fetch()?
+                assert (cur.get_i64(1u32)? ?? 0i64) == 10i64
+                assert (cur.get_str(2u32)? ?? "") == "returned-row"
+            } else {
+                assert false
+            }
+        }
+        log_live("[live] SYS_REFCURSOR via Var.get_cursor: ok")
+
+        // 4. Oracle Collections: SYS.ODCINUMBERLIST (1,200 items > ORA-01795 limit) & SYS.ODCIVARCHAR2LIST
+        {
+            let nums: Vec<i64> = Vec.with_capacity(1200u64)
+            for i in 1u64..1201u64 {
+                nums.push(i.to_i64())
+            }
+            let coll_q = c1.prepare("SELECT COUNT(*), SUM(COLUMN_VALUE) FROM TABLE(:1)")?
+            defer coll_q.close()
+            coll_q.bind_i64_collection(1u32, "SYS.ODCINUMBERLIST", nums)?
+            let _ = coll_q.execute()?
+            assert coll_q.fetch()?
+            assert (coll_q.get_i64(1u32)? ?? 0i64) == 1200i64
+            assert (coll_q.get_i64(2u32)? ?? 0i64) == 720600i64
+        }
+        {
+            let strs: Vec<str> = ["alpha", "beta", "gamma"]
+            let scoll_q = c1.prepare("SELECT COUNT(*) FROM TABLE(:1)")?
+            defer scoll_q.close()
+            scoll_q.bind_str_collection(1u32, "SYS.ODCIVARCHAR2LIST", strs)?
+            let _ = scoll_q.execute()?
+            assert scoll_q.fetch()?
+            assert (scoll_q.get_i64(1u32)? ?? 0i64) == 3i64
+        }
+        log_live("[live] SYS.ODCINUMBERLIST (1200) & SYS.ODCIVARCHAR2LIST: ok")
+
+        // 5. execute_many_ext with batch_errors + array_dml_rowcounts (1 dup PK out of 5 rows)
+        {
+            let ids: Vec<i64> = [10i64, 20i64, 30i64, 40i64, 50i64]
+            let lbls: Vec<str> = ["dup", "twenty", "thirty", "forty", "fifty"]
+            let bm = c1.prepare("INSERT INTO $tbl3 (id, label) VALUES (:1, :2)")?
+            defer bm.close()
+            bm.bind_i64_array(1u32, ids)?
+            bm.bind_str_array(2u32, lbls)?
+            let bres = bm.execute_many_ext(5u32, false, true, true)?
+            assert bres.rows_affected == 4u64
+            assert bres.errors.len() == 1u64
+            assert bres.errors[0u64].offset == 0u32
+            assert bres.errors[0u64].ora_code == 1i32
+            assert bres.row_counts.len() == 5u64
+        }
+        c1.commit()?
+        log_live("[live] execute_many_ext (batch_errors + rowcounts): ok")
+        log_live("[live] phase 3 PASSED")
     }
 
     log_live("[live] phase 1 PASSED")

@@ -454,5 +454,204 @@ pub shareable extern service OracleSys {
     ) -> i32 = "blood_ora_stmt_execute_many";
 
     @target(os: "linux", os: "macos")
+    pub fn stmt_execute_many_ext(
+        stmt: u64,
+        num_iters: u32,
+        mode_flags: u32,
+        mut out_rows_affected: u64,
+        mut out_row_counts_len: u32,
+        mut out_error_count: u32,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_stmt_execute_many_ext";
+
+    @target(os: "linux", os: "macos")
+    pub fn stmt_get_batch_row_counts(
+        stmt: u64,
+        mut out_counts: [u64],
+        mut out_len: u64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_stmt_get_batch_row_counts";
+
+    @target(os: "linux", os: "macos")
+    pub fn stmt_get_batch_error(
+        stmt: u64,
+        idx: u32,
+        mut out_offset: u32,
+        mut out_ora_code: i32,
+        mut msg_buf: [u8],
+        mut out_msg_len: u64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_stmt_get_batch_error";
+
+    @target(os: "linux", os: "macos")
+    pub fn var_new_i64(
+        conn: u64,
+        mut out_var: u64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_var_new_i64";
+
+    @target(os: "linux", os: "macos")
+    pub fn var_new_f64(
+        conn: u64,
+        mut out_var: u64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_var_new_f64";
+
+    @target(os: "linux", os: "macos")
+    pub fn var_new_str(
+        conn: u64,
+        max_bytes: u32,
+        mut out_var: u64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_var_new_str";
+
+    @target(os: "linux", os: "macos")
+    pub fn var_new_cursor(
+        conn: u64,
+        mut out_var: u64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_var_new_cursor";
+
+    @target(os: "linux", os: "macos")
+    pub fn var_set_i64(
+        var: u64,
+        val: i64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_var_set_i64";
+
+    @target(os: "linux", os: "macos")
+    pub fn var_set_f64(
+        var: u64,
+        val: f64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_var_set_f64";
+
+    @target(os: "linux", os: "macos")
+    pub fn var_set_str(
+        var: u64,
+        val: [u8],
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_var_set_str";
+
+    @target(os: "linux", os: "macos")
+    pub fn var_set_null(
+        var: u64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_var_set_null";
+
+    @target(os: "linux", os: "macos")
+    pub fn stmt_bind_var(
+        stmt: u64,
+        pos: u32,
+        var: u64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_stmt_bind_var";
+
+    @target(os: "linux", os: "macos")
+    pub fn stmt_bind_var_by_name(
+        stmt: u64,
+        name: [u8],
+        var: u64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_stmt_bind_var_by_name";
+
+    @target(os: "linux", os: "macos")
+    pub fn var_get_i64(
+        var: u64,
+        mut out_is_null: i32,
+        mut out_val: i64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_var_get_i64";
+
+    @target(os: "linux", os: "macos")
+    pub fn var_get_f64(
+        var: u64,
+        mut out_is_null: i32,
+        mut out_val: f64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_var_get_f64";
+
+    @target(os: "linux", os: "macos")
+    pub fn var_get_str(
+        var: u64,
+        mut out_is_null: i32,
+        mut val_buf: [u8],
+        mut out_len: u64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_var_get_str";
+
+    @target(os: "linux", os: "macos")
+    pub fn var_get_cursor(
+        var: u64,
+        mut out_is_null: i32,
+        mut out_stmt: u64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_var_get_cursor";
+
+    @target(os: "linux", os: "macos")
+    pub fn var_close(var: u64) = "blood_ora_var_close";
+
+    @target(os: "linux", os: "macos")
+    pub fn stmt_bind_i64_collection(
+        stmt: u64,
+        pos: u32,
+        type_name: [u8],
+        vals: [i64],
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_stmt_bind_i64_collection";
+
+    @target(os: "linux", os: "macos")
+    pub fn stmt_bind_i64_collection_by_name(
+        stmt: u64,
+        name: [u8],
+        type_name: [u8],
+        vals: [i64],
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_stmt_bind_i64_collection_by_name";
+
+    @target(os: "linux", os: "macos")
+    pub fn stmt_bind_str_collection(
+        stmt: u64,
+        pos: u32,
+        type_name: [u8],
+        flat_bytes: [u8],
+        offsets: [u32],
+        lengths: [u32],
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_stmt_bind_str_collection";
+
+    @target(os: "linux", os: "macos")
+    pub fn stmt_bind_str_collection_by_name(
+        stmt: u64,
+        name: [u8],
+        type_name: [u8],
+        flat_bytes: [u8],
+        offsets: [u32],
+        lengths: [u32],
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_stmt_bind_str_collection_by_name";
+
+    @target(os: "linux", os: "macos")
     pub fn now_ns() -> u64 = "blood_ora_now_ns";
 }

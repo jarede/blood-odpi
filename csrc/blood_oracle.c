@@ -146,7 +146,7 @@ int32_t blood_ora_context_create(
 
     dpiContextCreateParams params;
     memset(&params, 0, sizeof(params));
-    params.defaultDriverName = "oracle-client-blood : 0.3.0";
+    params.defaultDriverName = "oracle-client-blood : 0.4.0";
     if (lib_dir_c) {
         params.oracleClientLibDir = lib_dir_c;
     }
@@ -1811,4 +1811,611 @@ uint64_t blood_ora_now_ns(void) {
         return 0;
     }
     return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+}
+
+/* ---- Variables (OUT / IN OUT / RETURNING INTO / SYS_REFCURSOR) ---- */
+
+typedef struct {
+    blood_ora_conn_t *conn;
+    dpiVar *dpi_var;
+    dpiData *dpi_data;
+    dpiOracleTypeNum oracle_type;
+    dpiNativeTypeNum native_type;
+} blood_ora_var_t;
+
+static dpiData *var_active_data(blood_ora_var_t *v) {
+    uint32_t num_ret = 0;
+    dpiData *ret_data = NULL;
+    if (dpiVar_getReturnedData(v->dpi_var, 0, &num_ret, &ret_data) == 0 &&
+        num_ret > 0 && ret_data != NULL) {
+        return &ret_data[0];
+    }
+    return &v->dpi_data[0];
+}
+
+static int32_t var_create_impl(
+    uint64_t conn, dpiOracleTypeNum ora_type, dpiNativeTypeNum native_type,
+    uint32_t size, int size_is_bytes, uint64_t *out_var,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+) {
+    if (conn == 0 || !out_var) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "invalid NULL argument to var_new");
+        return -1;
+    }
+    *out_var = 0;
+    blood_ora_conn_t *cwrap = (blood_ora_conn_t *)(uintptr_t)conn;
+    dpiVar *dpi_var = NULL;
+    dpiData *dpi_data = NULL;
+    if (dpiConn_newVar(cwrap->dpi_conn, ora_type, native_type, 1, size,
+                       size_is_bytes, 0, NULL, &dpi_var, &dpi_data) < 0) {
+        write_dpi_error(cwrap->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+        return -1;
+    }
+    blood_ora_var_t *wrap = (blood_ora_var_t *)calloc(1, sizeof(blood_ora_var_t));
+    if (!wrap) {
+        dpiVar_release(dpi_var);
+        write_err_msg(err_buf, err_buf_len, out_err_len, "out of memory allocating var");
+        return -1;
+    }
+    wrap->conn = cwrap;
+    wrap->dpi_var = dpi_var;
+    wrap->dpi_data = dpi_data;
+    wrap->oracle_type = ora_type;
+    wrap->native_type = native_type;
+    *out_var = (uint64_t)(uintptr_t)wrap;
+    if (out_err_len) *out_err_len = 0;
+    return 0;
+}
+
+int32_t blood_ora_var_new_i64(
+    uint64_t conn, uint64_t *out_var,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+) {
+    return var_create_impl(conn, DPI_ORACLE_TYPE_NUMBER, DPI_NATIVE_TYPE_INT64,
+                           0, 0, out_var, err_buf, err_buf_len, out_err_len);
+}
+
+int32_t blood_ora_var_new_f64(
+    uint64_t conn, uint64_t *out_var,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+) {
+    return var_create_impl(conn, DPI_ORACLE_TYPE_NUMBER, DPI_NATIVE_TYPE_DOUBLE,
+                           0, 0, out_var, err_buf, err_buf_len, out_err_len);
+}
+
+int32_t blood_ora_var_new_str(
+    uint64_t conn, uint32_t max_bytes, uint64_t *out_var,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+) {
+    uint32_t sz = max_bytes > 0 ? max_bytes : 256u;
+    return var_create_impl(conn, DPI_ORACLE_TYPE_VARCHAR, DPI_NATIVE_TYPE_BYTES,
+                           sz, 1, out_var, err_buf, err_buf_len, out_err_len);
+}
+
+int32_t blood_ora_var_new_cursor(
+    uint64_t conn, uint64_t *out_var,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+) {
+    return var_create_impl(conn, DPI_ORACLE_TYPE_STMT, DPI_NATIVE_TYPE_STMT,
+                           0, 0, out_var, err_buf, err_buf_len, out_err_len);
+}
+
+int32_t blood_ora_var_set_i64(
+    uint64_t var, int64_t val,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+) {
+    if (var == 0) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "var is NULL");
+        return -1;
+    }
+    blood_ora_var_t *wrap = (blood_ora_var_t *)(uintptr_t)var;
+    wrap->dpi_data[0].isNull = 0;
+    wrap->dpi_data[0].value.asInt64 = val;
+    if (out_err_len) *out_err_len = 0;
+    return 0;
+}
+
+int32_t blood_ora_var_set_f64(
+    uint64_t var, double val,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+) {
+    if (var == 0) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "var is NULL");
+        return -1;
+    }
+    blood_ora_var_t *wrap = (blood_ora_var_t *)(uintptr_t)var;
+    wrap->dpi_data[0].isNull = 0;
+    wrap->dpi_data[0].value.asDouble = val;
+    if (out_err_len) *out_err_len = 0;
+    return 0;
+}
+
+int32_t blood_ora_var_set_str(
+    uint64_t var, const uint8_t *val, size_t val_len,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+) {
+    if (var == 0) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "var is NULL");
+        return -1;
+    }
+    blood_ora_var_t *wrap = (blood_ora_var_t *)(uintptr_t)var;
+    const char *ptr = (val_len > 0 && val) ? (const char *)val : "";
+    if (dpiVar_setFromBytes(wrap->dpi_var, 0, ptr, (uint32_t)val_len) < 0) {
+        write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+        return -1;
+    }
+    if (out_err_len) *out_err_len = 0;
+    return 0;
+}
+
+int32_t blood_ora_var_set_null(
+    uint64_t var,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+) {
+    if (var == 0) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "var is NULL");
+        return -1;
+    }
+    blood_ora_var_t *wrap = (blood_ora_var_t *)(uintptr_t)var;
+    wrap->dpi_data[0].isNull = 1;
+    if (out_err_len) *out_err_len = 0;
+    return 0;
+}
+
+int32_t blood_ora_stmt_bind_var(
+    uint64_t stmt, uint32_t pos, uint64_t var,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+) {
+    if (stmt == 0 || var == 0) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "stmt or var is NULL");
+        return -1;
+    }
+    blood_ora_stmt_t *swrap = (blood_ora_stmt_t *)(uintptr_t)stmt;
+    blood_ora_var_t *vwrap = (blood_ora_var_t *)(uintptr_t)var;
+    if (dpiStmt_bindByPos(swrap->dpi_stmt, pos, vwrap->dpi_var) < 0) {
+        write_dpi_error(swrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+        return -1;
+    }
+    if (out_err_len) *out_err_len = 0;
+    return 0;
+}
+
+int32_t blood_ora_stmt_bind_var_by_name(
+    uint64_t stmt, const uint8_t *name, size_t name_len, uint64_t var,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+) {
+    if (stmt == 0 || var == 0 || !name) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "invalid argument to bind_var_by_name");
+        return -1;
+    }
+    normalize_bind_name(&name, &name_len);
+    blood_ora_stmt_t *swrap = (blood_ora_stmt_t *)(uintptr_t)stmt;
+    blood_ora_var_t *vwrap = (blood_ora_var_t *)(uintptr_t)var;
+    if (dpiStmt_bindByName(swrap->dpi_stmt, (const char *)name, (uint32_t)name_len, vwrap->dpi_var) < 0) {
+        write_dpi_error(swrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+        return -1;
+    }
+    if (out_err_len) *out_err_len = 0;
+    return 0;
+}
+
+int32_t blood_ora_var_get_i64(
+    uint64_t var, int32_t *out_is_null, int64_t *out_val,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+) {
+    if (var == 0 || !out_is_null || !out_val) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "invalid argument to var_get_i64");
+        return -1;
+    }
+    blood_ora_var_t *wrap = (blood_ora_var_t *)(uintptr_t)var;
+    dpiData *d = var_active_data(wrap);
+    if (d->isNull) {
+        *out_is_null = 1;
+        *out_val = 0;
+    } else {
+        *out_is_null = 0;
+        *out_val = d->value.asInt64;
+    }
+    if (out_err_len) *out_err_len = 0;
+    return 0;
+}
+
+int32_t blood_ora_var_get_f64(
+    uint64_t var, int32_t *out_is_null, double *out_val,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+) {
+    if (var == 0 || !out_is_null || !out_val) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "invalid argument to var_get_f64");
+        return -1;
+    }
+    blood_ora_var_t *wrap = (blood_ora_var_t *)(uintptr_t)var;
+    dpiData *d = var_active_data(wrap);
+    if (d->isNull) {
+        *out_is_null = 1;
+        *out_val = 0.0;
+    } else {
+        *out_is_null = 0;
+        *out_val = d->value.asDouble;
+    }
+    if (out_err_len) *out_err_len = 0;
+    return 0;
+}
+
+int32_t blood_ora_var_get_str(
+    uint64_t var, int32_t *out_is_null,
+    uint8_t *val_buf, size_t val_buf_len, uint64_t *out_len,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+) {
+    if (var == 0 || !out_is_null) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "invalid argument to var_get_str");
+        return -1;
+    }
+    blood_ora_var_t *wrap = (blood_ora_var_t *)(uintptr_t)var;
+    dpiData *d = var_active_data(wrap);
+    if (d->isNull) {
+        *out_is_null = 1;
+        if (out_len) *out_len = 0;
+        if (out_err_len) *out_err_len = 0;
+        return 0;
+    }
+    *out_is_null = 0;
+    int32_t st = write_bytes_exact_or_resize(d->value.asBytes.ptr, d->value.asBytes.length,
+                                             val_buf, val_buf_len, out_len);
+    if (out_err_len) *out_err_len = 0;
+    return st;
+}
+
+int32_t blood_ora_var_get_cursor(
+    uint64_t var, int32_t *out_is_null, uint64_t *out_stmt,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+) {
+    if (var == 0 || !out_is_null || !out_stmt) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "invalid argument to var_get_cursor");
+        return -1;
+    }
+    *out_stmt = 0;
+    blood_ora_var_t *wrap = (blood_ora_var_t *)(uintptr_t)var;
+    dpiData *d = var_active_data(wrap);
+    if (d->isNull || !d->value.asStmt) {
+        *out_is_null = 1;
+        if (out_err_len) *out_err_len = 0;
+        return 0;
+    }
+    if (dpiStmt_addRef(d->value.asStmt) < 0) {
+        write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+        return -1;
+    }
+    blood_ora_stmt_t *swrap = (blood_ora_stmt_t *)calloc(1, sizeof(blood_ora_stmt_t));
+    if (!swrap) {
+        dpiStmt_release(d->value.asStmt);
+        write_err_msg(err_buf, err_buf_len, out_err_len, "out of memory allocating cursor stmt");
+        return -1;
+    }
+    swrap->conn = wrap->conn;
+    swrap->dpi_stmt = d->value.asStmt;
+    *out_is_null = 0;
+    *out_stmt = (uint64_t)(uintptr_t)swrap;
+    if (out_err_len) *out_err_len = 0;
+    return 0;
+}
+
+void blood_ora_var_close(uint64_t var) {
+    if (var == 0) {
+        return;
+    }
+    blood_ora_var_t *wrap = (blood_ora_var_t *)(uintptr_t)var;
+    if (wrap->dpi_var) {
+        dpiVar_release(wrap->dpi_var);
+        wrap->dpi_var = NULL;
+    }
+    free(wrap);
+}
+
+/* ---- Advanced executeMany (batch errors + row counts) ---- */
+
+int32_t blood_ora_stmt_execute_many_ext(
+    uint64_t stmt, uint32_t num_iters, uint32_t mode_flags,
+    uint64_t *out_rows_affected, uint32_t *out_row_counts_len, uint32_t *out_error_count,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+) {
+    if (stmt == 0) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "stmt is NULL");
+        return -1;
+    }
+    blood_ora_stmt_t *wrap = (blood_ora_stmt_t *)(uintptr_t)stmt;
+    if (dpiStmt_executeMany(wrap->dpi_stmt, mode_flags, num_iters) < 0) {
+        write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+        return -1;
+    }
+    if (out_rows_affected) {
+        uint64_t rc = 0;
+        if (dpiStmt_getRowCount(wrap->dpi_stmt, &rc) < 0) {
+            write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+            return -1;
+        }
+        *out_rows_affected = rc;
+    }
+    if (out_row_counts_len) {
+        uint32_t n = 0;
+        uint64_t *ptr = NULL;
+        if ((mode_flags & DPI_MODE_EXEC_ARRAY_DML_ROWCOUNTS) != 0) {
+            if (dpiStmt_getRowCounts(wrap->dpi_stmt, &n, &ptr) < 0) {
+                write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+                return -1;
+            }
+        }
+        *out_row_counts_len = n;
+    }
+    if (out_error_count) {
+        uint32_t ec = 0;
+        if ((mode_flags & DPI_MODE_EXEC_BATCH_ERRORS) != 0) {
+            if (dpiStmt_getBatchErrorCount(wrap->dpi_stmt, &ec) < 0) {
+                write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+                return -1;
+            }
+        }
+        *out_error_count = ec;
+    }
+    if (out_err_len) *out_err_len = 0;
+    return 0;
+}
+
+int32_t blood_ora_stmt_get_batch_row_counts(
+    uint64_t stmt, uint64_t *out_counts, size_t out_counts_cap, uint64_t *out_len,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+) {
+    if (stmt == 0 || !out_len) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "invalid argument to get_batch_row_counts");
+        return -1;
+    }
+    blood_ora_stmt_t *wrap = (blood_ora_stmt_t *)(uintptr_t)stmt;
+    uint32_t n = 0;
+    uint64_t *counts = NULL;
+    if (dpiStmt_getRowCounts(wrap->dpi_stmt, &n, &counts) < 0) {
+        write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+        return -1;
+    }
+    size_t to_copy = (size_t)n < out_counts_cap ? (size_t)n : out_counts_cap;
+    if (to_copy > 0 && out_counts && counts) {
+        memcpy(out_counts, counts, to_copy * sizeof(uint64_t));
+    }
+    *out_len = (uint64_t)to_copy;
+    if (out_err_len) *out_err_len = 0;
+    return 0;
+}
+
+int32_t blood_ora_stmt_get_batch_error(
+    uint64_t stmt, uint32_t idx, uint32_t *out_offset, int32_t *out_ora_code,
+    uint8_t *msg_buf, size_t msg_buf_len, uint64_t *out_msg_len,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+) {
+    if (stmt == 0 || !out_offset || !out_ora_code) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "invalid argument to get_batch_error");
+        return -1;
+    }
+    blood_ora_stmt_t *wrap = (blood_ora_stmt_t *)(uintptr_t)stmt;
+    uint32_t count = 0;
+    if (dpiStmt_getBatchErrorCount(wrap->dpi_stmt, &count) < 0) {
+        write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+        return -1;
+    }
+    if (idx >= count) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "batch error index out of range");
+        return -1;
+    }
+    dpiErrorInfo *errs = (dpiErrorInfo *)calloc(count, sizeof(dpiErrorInfo));
+    if (!errs) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "out of memory allocating batch errors");
+        return -1;
+    }
+    if (dpiStmt_getBatchErrors(wrap->dpi_stmt, count, errs) < 0) {
+        free(errs);
+        write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+        return -1;
+    }
+    *out_offset = errs[idx].offset;
+    *out_ora_code = errs[idx].code;
+    write_bytes_out(errs[idx].message, errs[idx].messageLength, msg_buf, msg_buf_len, out_msg_len);
+    free(errs);
+    if (out_err_len) *out_err_len = 0;
+    return 0;
+}
+
+/* ---- Oracle Collection Object Binds ---- */
+
+static int32_t bind_i64_collection_impl(
+    uint64_t stmt, uint32_t pos, const uint8_t *name, size_t name_len,
+    const uint8_t *type_name, size_t type_name_len,
+    const int64_t *vals, size_t count,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+) {
+    if (stmt == 0 || !type_name || (count > 0 && !vals)) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "invalid argument to bind_i64_collection");
+        return -1;
+    }
+    int use_name = (name != NULL);
+    if (use_name) normalize_bind_name(&name, &name_len);
+
+    blood_ora_stmt_t *wrap = (blood_ora_stmt_t *)(uintptr_t)stmt;
+    dpiObjectType *obj_type = NULL;
+    if (dpiConn_getObjectType(wrap->conn->dpi_conn, (const char *)type_name,
+                              (uint32_t)type_name_len, &obj_type) < 0) {
+        write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+        return -1;
+    }
+    dpiObject *obj = NULL;
+    if (dpiObjectType_createObject(obj_type, &obj) < 0) {
+        write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+        dpiObjectType_release(obj_type);
+        return -1;
+    }
+    for (size_t i = 0; i < count; i++) {
+        dpiData d;
+        d.isNull = 0;
+        d.value.asInt64 = vals[i];
+        if (dpiObject_appendElement(obj, DPI_NATIVE_TYPE_INT64, &d) < 0) {
+            write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+            dpiObject_release(obj);
+            dpiObjectType_release(obj_type);
+            return -1;
+        }
+    }
+    dpiVar *var = NULL;
+    dpiData *vdata = NULL;
+    if (dpiConn_newVar(wrap->conn->dpi_conn, DPI_ORACLE_TYPE_OBJECT, DPI_NATIVE_TYPE_OBJECT,
+                       1, 0, 0, 0, obj_type, &var, &vdata) < 0) {
+        write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+        dpiObject_release(obj);
+        dpiObjectType_release(obj_type);
+        return -1;
+    }
+    int rc = dpiVar_setFromObject(var, 0, obj);
+    if (rc == 0) {
+        rc = use_name
+            ? dpiStmt_bindByName(wrap->dpi_stmt, (const char *)name, (uint32_t)name_len, var)
+            : dpiStmt_bindByPos(wrap->dpi_stmt, pos, var);
+    }
+    if (rc < 0) {
+        write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+    } else if (out_err_len) {
+        *out_err_len = 0;
+    }
+    dpiVar_release(var);
+    dpiObject_release(obj);
+    dpiObjectType_release(obj_type);
+    return rc < 0 ? -1 : 0;
+}
+
+int32_t blood_ora_stmt_bind_i64_collection(
+    uint64_t stmt, uint32_t pos,
+    const uint8_t *type_name, size_t type_name_len,
+    const int64_t *vals, size_t count,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+) {
+    return bind_i64_collection_impl(stmt, pos, NULL, 0, type_name, type_name_len,
+                                    vals, count, err_buf, err_buf_len, out_err_len);
+}
+
+int32_t blood_ora_stmt_bind_i64_collection_by_name(
+    uint64_t stmt, const uint8_t *name, size_t name_len,
+    const uint8_t *type_name, size_t type_name_len,
+    const int64_t *vals, size_t count,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+) {
+    if (!name) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "name is NULL");
+        return -1;
+    }
+    return bind_i64_collection_impl(stmt, 0, name, name_len, type_name, type_name_len,
+                                    vals, count, err_buf, err_buf_len, out_err_len);
+}
+
+static int32_t bind_str_collection_impl(
+    uint64_t stmt, uint32_t pos, const uint8_t *name, size_t name_len,
+    const uint8_t *type_name, size_t type_name_len,
+    const uint8_t *flat_bytes, size_t flat_len,
+    const uint32_t *offsets, size_t offsets_len,
+    const uint32_t *lengths, size_t lengths_len,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+) {
+    if (stmt == 0 || !type_name || offsets_len != lengths_len) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "invalid argument to bind_str_collection");
+        return -1;
+    }
+    size_t count = offsets_len;
+    if (count > 0 && (!offsets || !lengths)) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "offsets or lengths is NULL");
+        return -1;
+    }
+    int use_name = (name != NULL);
+    if (use_name) normalize_bind_name(&name, &name_len);
+
+    blood_ora_stmt_t *wrap = (blood_ora_stmt_t *)(uintptr_t)stmt;
+    dpiObjectType *obj_type = NULL;
+    if (dpiConn_getObjectType(wrap->conn->dpi_conn, (const char *)type_name,
+                              (uint32_t)type_name_len, &obj_type) < 0) {
+        write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+        return -1;
+    }
+    dpiObject *obj = NULL;
+    if (dpiObjectType_createObject(obj_type, &obj) < 0) {
+        write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+        dpiObjectType_release(obj_type);
+        return -1;
+    }
+    for (size_t i = 0; i < count; i++) {
+        uint32_t off = offsets[i];
+        uint32_t len = lengths[i];
+        if ((size_t)off + (size_t)len > flat_len) {
+            dpiObject_release(obj);
+            dpiObjectType_release(obj_type);
+            write_err_msg(err_buf, err_buf_len, out_err_len, "str_collection slice out of bounds");
+            return -1;
+        }
+        dpiData d;
+        d.isNull = 0;
+        d.value.asBytes.ptr = (char *)((len > 0 && flat_bytes) ? (flat_bytes + off) : (const uint8_t *)"");
+        d.value.asBytes.length = len;
+        d.value.asBytes.encoding = "UTF-8";
+        if (dpiObject_appendElement(obj, DPI_NATIVE_TYPE_BYTES, &d) < 0) {
+            write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+            dpiObject_release(obj);
+            dpiObjectType_release(obj_type);
+            return -1;
+        }
+    }
+    dpiVar *var = NULL;
+    dpiData *vdata = NULL;
+    if (dpiConn_newVar(wrap->conn->dpi_conn, DPI_ORACLE_TYPE_OBJECT, DPI_NATIVE_TYPE_OBJECT,
+                       1, 0, 0, 0, obj_type, &var, &vdata) < 0) {
+        write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+        dpiObject_release(obj);
+        dpiObjectType_release(obj_type);
+        return -1;
+    }
+    int rc = dpiVar_setFromObject(var, 0, obj);
+    if (rc == 0) {
+        rc = use_name
+            ? dpiStmt_bindByName(wrap->dpi_stmt, (const char *)name, (uint32_t)name_len, var)
+            : dpiStmt_bindByPos(wrap->dpi_stmt, pos, var);
+    }
+    if (rc < 0) {
+        write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+    } else if (out_err_len) {
+        *out_err_len = 0;
+    }
+    dpiVar_release(var);
+    dpiObject_release(obj);
+    dpiObjectType_release(obj_type);
+    return rc < 0 ? -1 : 0;
+}
+
+int32_t blood_ora_stmt_bind_str_collection(
+    uint64_t stmt, uint32_t pos,
+    const uint8_t *type_name, size_t type_name_len,
+    const uint8_t *flat_bytes, size_t flat_len,
+    const uint32_t *offsets, size_t offsets_len,
+    const uint32_t *lengths, size_t lengths_len,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+) {
+    return bind_str_collection_impl(stmt, pos, NULL, 0, type_name, type_name_len,
+                                    flat_bytes, flat_len, offsets, offsets_len,
+                                    lengths, lengths_len, err_buf, err_buf_len, out_err_len);
+}
+
+int32_t blood_ora_stmt_bind_str_collection_by_name(
+    uint64_t stmt, const uint8_t *name, size_t name_len,
+    const uint8_t *type_name, size_t type_name_len,
+    const uint8_t *flat_bytes, size_t flat_len,
+    const uint32_t *offsets, size_t offsets_len,
+    const uint32_t *lengths, size_t lengths_len,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+) {
+    if (!name) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "name is NULL");
+        return -1;
+    }
+    return bind_str_collection_impl(stmt, 0, name, name_len, type_name, type_name_len,
+                                    flat_bytes, flat_len, offsets, offsets_len,
+                                    lengths, lengths_len, err_buf, err_buf_len, out_err_len);
 }
