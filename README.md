@@ -41,12 +41,30 @@ blood build -o build/oracle_client
 
 It connects, pings, runs `SELECT 1 FROM DUAL`, reads `v$version`, and executes a parameterized bind query (`SELECT :1 + :2 AS total, :3 AS greeting FROM DUAL`).
 
+## Benchmarks
+
+Tested against **Oracle Database 19c ATP** (`sa-saopaulo-1`, 1-way TLS) using **Oracle Instant Client 23.26**, identical SQL, `fetchArraySize = 1000`, and **27,000 rows processed** per run (checksum `35015000` in both drivers):
+
+| Metric | `python-oracledb 26.2.0` (thick) | `oracle-client-blood` (release) | Improvement |
+|---|---:|---:|---|
+| **Total wall time** | `6.06 s` | **`5.45 s`** | **1.11× faster** |
+| **Connect + Ping (cold)** | `916.6 ms` | **`442.3 ms`** | **2.07× faster** |
+| **Total CPU (user + sys)** | `0.99 s` | **`0.33 s`** | **3.00× less CPU** |
+| **Instructions retired** | `13.20 B` | **`3.37 B`** | **3.92× fewer** |
+| **Peak memory footprint** | `45.3 MB` | **`18.5 MB`** | **2.44× less memory** |
+| **Max RSS** | `76.6 MB` | **`39.8 MB`** | **1.92× less RSS** |
+| **Artifact size on disk** | `32 MB` (venv) | **`440 KB`** (binary) | **~74× smaller** |
+
+See full methodology, per-operation latency (INSERT, CTE+JOIN SELECT, OLTP/batch UPDATE, DELETE), OS counters, and reproduction steps in [`bench/RESULTS.md`](bench/RESULTS.md).
+
 ## Layout
 
 - `package.blood` — Blood manifest and native C build configuration
 - `ffi.blood` — `extern service` bindings to the C shim
-- `oracle.blood` — Idiomatic Blood API (`Config`, `OracleError`, `Context`, `Conn`, `Stmt`)
+- `oracle.blood` — Idiomatic Blood API (`Config`, `OracleError`, `Context`, `Conn`, `Stmt`, array binds, `execute_many`)
 - `main.blood` — Smoke test binary & `.env` loader
+- `bench.blood` — Blood benchmark runner (`ORACLE_BENCH=1`)
+- `bench/` — Synthetic schema (`schema.sql`), `python-oracledb` benchmark (`python_bench.py`), and full results (`RESULTS.md`)
 - `csrc/blood_oracle.{h,c}` — Flat C11 shim wrapping ODPI-C
 - `vendor/odpi/` — Vendored ODPI-C `v26.1.0` (Apache-2.0 / UPL)
 
