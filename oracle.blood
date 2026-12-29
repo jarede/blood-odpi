@@ -106,6 +106,85 @@ pub struct ExecResult {
     pub rows_affected: u64,
 }
 
+@derive(std.Eq, std.Show)
+pub struct OracleTimestamp {
+    pub year: i16,
+    pub month: u8,
+    pub day: u8,
+    pub hour: u8,
+    pub minute: u8,
+    pub second: u8,
+    pub fsecond: u32,
+    pub tz_hour_offset: i8,
+    pub tz_minute_offset: i8,
+}
+
+priv fn pad2(v: u64) -> str {
+    if v < 10u64 {
+        "0$v"
+    } else {
+        "$v"
+    }
+}
+
+priv fn pad4_i16(v: i16) -> str {
+    let n = v.to_i64()
+    if n < 0i64 {
+        let a = (-n).to_u64()
+        if a < 10u64 { "-000$a" } else if a < 100u64 { "-00$a" } else if a < 1000u64 { "-0$a" } else { "-$a" }
+    } else {
+        let a = n.to_u64()
+        if a < 10u64 { "000$a" } else if a < 100u64 { "00$a" } else if a < 1000u64 { "0$a" } else { "$a" }
+    }
+}
+
+priv fn pad6(v: u64) -> str {
+    if v < 10u64 {
+        "00000$v"
+    } else if v < 100u64 {
+        "0000$v"
+    } else if v < 1000u64 {
+        "000$v"
+    } else if v < 10000u64 {
+        "00$v"
+    } else if v < 100000u64 {
+        "0$v"
+    } else {
+        "$v"
+    }
+}
+
+pub fn OracleTimestamp.to_iso8601(ts: OracleTimestamp) -> str {
+    let base = "${pad4_i16(ts.year)}-${pad2(ts.month.to_u64())}-${pad2(ts.day.to_u64())}T${pad2(ts.hour.to_u64())}:${pad2(ts.minute.to_u64())}:${pad2(ts.second.to_u64())}"
+    let with_frac = if ts.fsecond > 0u32 {
+        let micros = (ts.fsecond / 1000u32).to_u64()
+        "$base.${pad6(micros)}"
+    } else {
+        base
+    }
+    if ts.tz_hour_offset != 0i8 || ts.tz_minute_offset != 0i8 {
+        let neg = ts.tz_hour_offset < 0i8 || ts.tz_minute_offset < 0i8
+        let sign = if neg { "-" } else { "+" }
+        let th_i = ts.tz_hour_offset.to_i64()
+        let tm_i = ts.tz_minute_offset.to_i64()
+        let th = if th_i < 0i64 { (-th_i).to_u64() } else { th_i.to_u64() }
+        let tm = if tm_i < 0i64 { (-tm_i).to_u64() } else { tm_i.to_u64() }
+        "$with_frac$sign${pad2(th)}:${pad2(tm)}"
+    } else {
+        with_frac
+    }
+}
+
+@derive(std.Eq, std.Show)
+pub struct ColInfo {
+    pub name: str,
+    pub oracle_type: u32,
+    pub size_in_chars: u32,
+    pub precision: i16,
+    pub scale: i8,
+    pub null_ok: bool,
+}
+
 pub struct Context {
     priv raw: u64,
 }
@@ -410,6 +489,177 @@ pub fn Stmt.bind_null(stmt: Stmt, pos: u32) needs { OracleSys } fails { OracleEr
     }
 }
 
+pub fn Stmt.bind_bytes(stmt: Stmt, pos: u32, val: [u8]) needs { OracleSys } fails { OracleError } {
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.stmt_bind_bytes(stmt.raw, pos, val, mut err_buf, mut err_len)
+    if rc != 0i32 {
+        fail make_err("stmt_bind_bytes", err_buf, err_len)
+    }
+}
+
+pub fn Stmt.bind_clob(stmt: Stmt, pos: u32, val: str) needs { OracleSys } fails { OracleError } {
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let val_bytes = std.bytes.of_str(val)
+    let rc = OracleSys.stmt_bind_clob(stmt.raw, pos, val_bytes, mut err_buf, mut err_len)
+    if rc != 0i32 {
+        fail make_err("stmt_bind_clob", err_buf, err_len)
+    }
+}
+
+pub fn Stmt.bind_timestamp(stmt: Stmt, pos: u32, ts: OracleTimestamp, with_tz: bool) needs { OracleSys } fails { OracleError } {
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let wt: i32 = if with_tz { 1i32 } else { 0i32 }
+    let rc = OracleSys.stmt_bind_timestamp(
+        stmt.raw, pos,
+        ts.year, ts.month, ts.day,
+        ts.hour, ts.minute, ts.second,
+        ts.fsecond, ts.tz_hour_offset, ts.tz_minute_offset, wt,
+        mut err_buf, mut err_len,
+    )
+    if rc != 0i32 {
+        fail make_err("stmt_bind_timestamp", err_buf, err_len)
+    }
+}
+
+pub fn Stmt.bind_i64_by_name(stmt: Stmt, name: str, val: i64) needs { OracleSys } fails { OracleError } {
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let name_bytes = std.bytes.of_str(name)
+    let rc = OracleSys.stmt_bind_i64_by_name(stmt.raw, name_bytes, val, mut err_buf, mut err_len)
+    if rc != 0i32 {
+        fail make_err("stmt_bind_i64_by_name", err_buf, err_len)
+    }
+}
+
+pub fn Stmt.bind_f64_by_name(stmt: Stmt, name: str, val: f64) needs { OracleSys } fails { OracleError } {
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let name_bytes = std.bytes.of_str(name)
+    let rc = OracleSys.stmt_bind_f64_by_name(stmt.raw, name_bytes, val, mut err_buf, mut err_len)
+    if rc != 0i32 {
+        fail make_err("stmt_bind_f64_by_name", err_buf, err_len)
+    }
+}
+
+pub fn Stmt.bind_str_by_name(stmt: Stmt, name: str, val: str) needs { OracleSys } fails { OracleError } {
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let name_bytes = std.bytes.of_str(name)
+    let val_bytes = std.bytes.of_str(val)
+    let rc = OracleSys.stmt_bind_str_by_name(stmt.raw, name_bytes, val_bytes, mut err_buf, mut err_len)
+    if rc != 0i32 {
+        fail make_err("stmt_bind_str_by_name", err_buf, err_len)
+    }
+}
+
+pub fn Stmt.bind_null_by_name(stmt: Stmt, name: str) needs { OracleSys } fails { OracleError } {
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let name_bytes = std.bytes.of_str(name)
+    let rc = OracleSys.stmt_bind_null_by_name(stmt.raw, name_bytes, mut err_buf, mut err_len)
+    if rc != 0i32 {
+        fail make_err("stmt_bind_null_by_name", err_buf, err_len)
+    }
+}
+
+pub fn Stmt.bind_bytes_by_name(stmt: Stmt, name: str, val: [u8]) needs { OracleSys } fails { OracleError } {
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let name_bytes = std.bytes.of_str(name)
+    let rc = OracleSys.stmt_bind_bytes_by_name(stmt.raw, name_bytes, val, mut err_buf, mut err_len)
+    if rc != 0i32 {
+        fail make_err("stmt_bind_bytes_by_name", err_buf, err_len)
+    }
+}
+
+pub fn Stmt.bind_clob_by_name(stmt: Stmt, name: str, val: str) needs { OracleSys } fails { OracleError } {
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let name_bytes = std.bytes.of_str(name)
+    let val_bytes = std.bytes.of_str(val)
+    let rc = OracleSys.stmt_bind_clob_by_name(stmt.raw, name_bytes, val_bytes, mut err_buf, mut err_len)
+    if rc != 0i32 {
+        fail make_err("stmt_bind_clob_by_name", err_buf, err_len)
+    }
+}
+
+pub fn Stmt.bind_timestamp_by_name(stmt: Stmt, name: str, ts: OracleTimestamp, with_tz: bool) needs { OracleSys } fails { OracleError } {
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let name_bytes = std.bytes.of_str(name)
+    let wt: i32 = if with_tz { 1i32 } else { 0i32 }
+    let rc = OracleSys.stmt_bind_timestamp_by_name(
+        stmt.raw, name_bytes,
+        ts.year, ts.month, ts.day,
+        ts.hour, ts.minute, ts.second,
+        ts.fsecond, ts.tz_hour_offset, ts.tz_minute_offset, wt,
+        mut err_buf, mut err_len,
+    )
+    if rc != 0i32 {
+        fail make_err("stmt_bind_timestamp_by_name", err_buf, err_len)
+    }
+}
+
+pub fn Stmt.define_as_str(stmt: Stmt, col_pos: u32, max_bytes: u32) needs { OracleSys } fails { OracleError } {
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.stmt_define_as_str(stmt.raw, col_pos, max_bytes, mut err_buf, mut err_len)
+    if rc != 0i32 {
+        fail make_err("stmt_define_as_str", err_buf, err_len)
+    }
+}
+
+pub fn Stmt.last_rowid(stmt: Stmt) -> Option<str> needs { OracleSys } fails { OracleError } {
+    let has_rowid: i32 = 0i32
+    let val_buf = [0u8; 128]
+    let val_len: u64 = 0u64
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.stmt_last_rowid(
+        stmt.raw, mut has_rowid, mut val_buf, mut val_len, mut err_buf, mut err_len,
+    )
+    if rc != 0i32 {
+        fail make_err("stmt_last_rowid", err_buf, err_len)
+    }
+    if has_rowid == 0i32 {
+        return .None
+    }
+    .Some(decode_utf8_prefix(val_buf, val_len))
+}
+
+pub fn Stmt.col_info(stmt: Stmt, col_pos: u32) -> ColInfo needs { OracleSys } fails { OracleError } {
+    let name_buf = [0u8; 512]
+    let name_len: u64 = 0u64
+    let oracle_type: u32 = 0u32
+    let size_in_chars: u32 = 0u32
+    let precision: i16 = 0i16
+    let scale: i8 = 0i8
+    let null_ok: i32 = 0i32
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.stmt_col_info(
+        stmt.raw, col_pos,
+        mut name_buf, mut name_len,
+        mut oracle_type, mut size_in_chars,
+        mut precision, mut scale, mut null_ok,
+        mut err_buf, mut err_len,
+    )
+    if rc != 0i32 {
+        fail make_err("stmt_col_info", err_buf, err_len)
+    }
+    ColInfo {
+        name: decode_utf8_prefix(name_buf, name_len),
+        oracle_type,
+        size_in_chars,
+        precision,
+        scale,
+        null_ok: null_ok != 0i32,
+    }
+}
+
 pub fn Stmt.execute(stmt: Stmt) -> ExecResult needs { OracleSys } fails { OracleError } {
     let num_cols: u32 = 0u32
     let rows_affected: u64 = 0u64
@@ -479,7 +729,7 @@ pub fn Stmt.col_name(stmt: Stmt, col_pos: u32) -> str needs { OracleSys } fails 
 
 pub fn Stmt.get_str(stmt: Stmt, col_pos: u32) -> Option<str> needs { OracleSys } fails { OracleError } {
     let is_null: i32 = 0i32
-    let val_buf = [0u8; 16384]
+    let val_buf = [0u8; 4096]
     let val_len: u64 = 0u64
     let err_buf = [0u8; 1024]
     let err_len: u64 = 0u64
@@ -492,13 +742,118 @@ pub fn Stmt.get_str(stmt: Stmt, col_pos: u32) -> Option<str> needs { OracleSys }
         mut err_buf,
         mut err_len,
     )
-    if rc != 0i32 {
+    if rc < 0i32 {
         fail make_err("stmt_get_str", err_buf, err_len)
     }
     if is_null != 0i32 {
         return .None
     }
-    .Some(decode_utf8_prefix(val_buf, val_len))
+    if rc == 0i32 {
+        return .Some(decode_utf8_prefix(val_buf, val_len))
+    }
+    let big_buf = Vec.filled(val_len, 0u8)
+    let big_len: u64 = 0u64
+    let rc2 = OracleSys.stmt_get_str(
+        stmt.raw,
+        col_pos,
+        mut is_null,
+        mut big_buf,
+        mut big_len,
+        mut err_buf,
+        mut err_len,
+    )
+    if rc2 != 0i32 {
+        fail make_err("stmt_get_str", err_buf, err_len)
+    }
+    if is_null != 0i32 {
+        return .None
+    }
+    .Some(decode_utf8_prefix(big_buf, big_len))
+}
+
+pub fn Stmt.get_bytes(stmt: Stmt, col_pos: u32) -> Option<Vec<u8>> needs { OracleSys } fails { OracleError } {
+    let is_null: i32 = 0i32
+    let val_buf = [0u8; 4096]
+    let val_len: u64 = 0u64
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.stmt_get_bytes(
+        stmt.raw,
+        col_pos,
+        mut is_null,
+        mut val_buf,
+        mut val_len,
+        mut err_buf,
+        mut err_len,
+    )
+    if rc < 0i32 {
+        fail make_err("stmt_get_bytes", err_buf, err_len)
+    }
+    if is_null != 0i32 {
+        return .None
+    }
+    if rc == 0i32 {
+        let out = Vec.with_capacity(val_len)
+        for i in 0u64..val_len {
+            out.push(val_buf[i])
+        }
+        return .Some(out)
+    }
+    let big_buf = Vec.filled(val_len, 0u8)
+    let big_len: u64 = 0u64
+    let rc2 = OracleSys.stmt_get_bytes(
+        stmt.raw,
+        col_pos,
+        mut is_null,
+        mut big_buf,
+        mut big_len,
+        mut err_buf,
+        mut err_len,
+    )
+    if rc2 != 0i32 {
+        fail make_err("stmt_get_bytes", err_buf, err_len)
+    }
+    if is_null != 0i32 {
+        return .None
+    }
+    let out = Vec.with_capacity(big_len)
+    for i in 0u64..big_len {
+        out.push(big_buf[i])
+    }
+    .Some(out)
+}
+
+pub fn Stmt.get_timestamp(stmt: Stmt, col_pos: u32) -> Option<OracleTimestamp> needs { OracleSys } fails { OracleError } {
+    let is_null: i32 = 0i32
+    let year: i16 = 0i16
+    let month: u8 = 0u8
+    let day: u8 = 0u8
+    let hour: u8 = 0u8
+    let minute: u8 = 0u8
+    let second: u8 = 0u8
+    let fsecond: u32 = 0u32
+    let tz_hour: i8 = 0i8
+    let tz_minute: i8 = 0i8
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.stmt_get_timestamp(
+        stmt.raw, col_pos, mut is_null,
+        mut year, mut month, mut day,
+        mut hour, mut minute, mut second,
+        mut fsecond, mut tz_hour, mut tz_minute,
+        mut err_buf, mut err_len,
+    )
+    if rc != 0i32 {
+        fail make_err("stmt_get_timestamp", err_buf, err_len)
+    }
+    if is_null != 0i32 {
+        return .None
+    }
+    .Some(OracleTimestamp {
+        year, month, day, hour, minute, second, fsecond,
+        tz_hour_offset: tz_hour,
+        tz_minute_offset: tz_minute,
+    })
 }
 
 pub fn Stmt.get_i64(stmt: Stmt, col_pos: u32) -> Option<i64> needs { OracleSys } fails { OracleError } {
@@ -675,6 +1030,21 @@ pub fn parse_env_line(line: str) -> Option<(str, str)> {
             .Some((key, val))
         },
     }
+}
+
+test "OracleTimestamp to_iso8601" {
+    let ts1 = OracleTimestamp {
+        year: 2026i16, month: 4u8, day: 9u8,
+        hour: 13u8, minute: 5u8, second: 7u8,
+        fsecond: 0u32, tz_hour_offset: 0i8, tz_minute_offset: 0i8,
+    }
+    assert ts1.to_iso8601() == "2026-04-09T13:05:07"
+    let ts2 = OracleTimestamp {
+        year: 2026i16, month: 12u8, day: 29u8,
+        hour: 8u8, minute: 30u8, second: 15u8,
+        fsecond: 123456000u32, tz_hour_offset: -3i8, tz_minute_offset: 0i8,
+    }
+    assert ts2.to_iso8601() == "2026-12-29T08:30:15.123456-03:00"
 }
 
 test "OracleError format and helpers" {

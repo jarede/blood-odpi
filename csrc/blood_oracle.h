@@ -180,6 +180,161 @@ int32_t blood_ora_stmt_bind_null(
     uint64_t *out_err_len
 );
 
+int32_t blood_ora_stmt_bind_bytes(
+    uint64_t stmt,
+    uint32_t pos,
+    const uint8_t *val,
+    size_t val_len,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_bind_clob(
+    uint64_t stmt,
+    uint32_t pos,
+    const uint8_t *val,
+    size_t val_len,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_bind_timestamp(
+    uint64_t stmt,
+    uint32_t pos,
+    int16_t year,
+    uint8_t month,
+    uint8_t day,
+    uint8_t hour,
+    uint8_t minute,
+    uint8_t second,
+    uint32_t fsecond,
+    int8_t tz_hour,
+    int8_t tz_minute,
+    int32_t with_tz,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_bind_i64_by_name(
+    uint64_t stmt,
+    const uint8_t *name,
+    size_t name_len,
+    int64_t val,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_bind_f64_by_name(
+    uint64_t stmt,
+    const uint8_t *name,
+    size_t name_len,
+    double val,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_bind_str_by_name(
+    uint64_t stmt,
+    const uint8_t *name,
+    size_t name_len,
+    const uint8_t *val,
+    size_t val_len,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_bind_null_by_name(
+    uint64_t stmt,
+    const uint8_t *name,
+    size_t name_len,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_bind_bytes_by_name(
+    uint64_t stmt,
+    const uint8_t *name,
+    size_t name_len,
+    const uint8_t *val,
+    size_t val_len,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_bind_clob_by_name(
+    uint64_t stmt,
+    const uint8_t *name,
+    size_t name_len,
+    const uint8_t *val,
+    size_t val_len,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_bind_timestamp_by_name(
+    uint64_t stmt,
+    const uint8_t *name,
+    size_t name_len,
+    int16_t year,
+    uint8_t month,
+    uint8_t day,
+    uint8_t hour,
+    uint8_t minute,
+    uint8_t second,
+    uint32_t fsecond,
+    int8_t tz_hour,
+    int8_t tz_minute,
+    int32_t with_tz,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_define_as_str(
+    uint64_t stmt,
+    uint32_t col_pos,
+    uint32_t max_bytes,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_last_rowid(
+    uint64_t stmt,
+    int32_t *out_has_rowid,
+    uint8_t *val_buf,
+    size_t val_buf_len,
+    uint64_t *out_len,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_col_info(
+    uint64_t stmt,
+    uint32_t col_pos,
+    uint8_t *name_buf,
+    size_t name_buf_len,
+    uint64_t *out_name_len,
+    uint32_t *out_oracle_type,
+    uint32_t *out_size_in_chars,
+    int16_t *out_precision,
+    int8_t *out_scale,
+    int32_t *out_null_ok,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
 int32_t blood_ora_stmt_execute(
     uint64_t stmt,
     uint32_t *out_num_cols,
@@ -225,6 +380,36 @@ int32_t blood_ora_stmt_get_str(
     uint8_t *val_buf,
     size_t val_buf_len,
     uint64_t *out_len,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_get_bytes(
+    uint64_t stmt,
+    uint32_t col_pos,
+    int32_t *out_is_null,
+    uint8_t *val_buf,
+    size_t val_buf_len,
+    uint64_t *out_len,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_get_timestamp(
+    uint64_t stmt,
+    uint32_t col_pos,
+    int32_t *out_is_null,
+    int16_t *out_year,
+    uint8_t *out_month,
+    uint8_t *out_day,
+    uint8_t *out_hour,
+    uint8_t *out_minute,
+    uint8_t *out_second,
+    uint32_t *out_fsecond,
+    int8_t *out_tz_hour,
+    int8_t *out_tz_minute,
     uint8_t *err_buf,
     size_t err_buf_len,
     uint64_t *out_err_len

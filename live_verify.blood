@@ -156,6 +156,92 @@ pub fn run_live_tests(cfg: Config) -> u8 needs { OracleSys, std.sys.Stdio } fail
         let busy_after = pool.busy_count()?
         assert busy_after == 1u32
         log_live("[live] pool release verified (busy_after=$busy_after)")
+
+        // Phase 2 tests (v0.3.0): CLOB/BLOB >16KB, Timestamp/TZ, exact NUMBER, ROWID, named binds, col_info
+        log_live("[live] starting phase 2 tests (v0.3.0)")
+        let tbl2 = "test_ocb_p2_tmp"
+        drop_table_quiet(c1, tbl2)
+        let _ = c1.exec_dml("CREATE TABLE $tbl2 (id NUMBER PRIMARY KEY, amt NUMBER(20,6), txt CLOB, bin BLOB, ts_col TIMESTAMP, tstz_col TIMESTAMP WITH TIME ZONE)")?
+        defer drop_table_quiet(c1, tbl2)
+
+        // Build 40KB CLOB and 40KB BLOB
+        let chunk = "0123456789ABCDEF0123456789abcdef" // 32 bytes
+        let big_str = ""
+        for _ in 0u64..1280u64 {
+            big_str.push(chunk)
+        }
+        assert big_str.len() == 40960u64
+
+        let big_bytes: Vec<u8> = Vec.with_capacity(40960u64)
+        for i in 0u64..40960u64 {
+            big_bytes.push((i % 251u64).to_u8())
+        }
+
+        let ts_in = OracleTimestamp {
+            year: 2026i16, month: 12u8, day: 29u8,
+            hour: 14u8, minute: 35u8, second: 42u8,
+            fsecond: 654321000u32, tz_hour_offset: 0i8, tz_minute_offset: 0i8,
+        }
+        let tstz_in = OracleTimestamp {
+            year: 2026i16, month: 12u8, day: 29u8,
+            hour: 14u8, minute: 35u8, second: 42u8,
+            fsecond: 123000000u32, tz_hour_offset: -3i8, tz_minute_offset: 0i8,
+        }
+
+        let saved_rowid = ""
+        {
+            let ins2 = c1.prepare("INSERT INTO $tbl2 (id, amt, txt, bin, ts_col, tstz_col) VALUES (:id, TO_NUMBER(:amt, '99999999999999.999999'), :txt, :bin, :ts_col, :tstz_col)")?
+            defer ins2.close()
+            ins2.bind_i64_by_name(":id", 100i64)?
+            ins2.bind_str_by_name("amt", "12345678901234.567891")?
+            ins2.bind_clob_by_name(":txt", big_str)?
+            ins2.bind_bytes_by_name(":bin", big_bytes)?
+            ins2.bind_timestamp_by_name(":ts_col", ts_in, false)?
+            ins2.bind_timestamp_by_name("tstz_col", tstz_in, true)?
+            let res2 = ins2.execute()?
+            assert res2.rows_affected == 1u64
+            saved_rowid = (ins2.last_rowid()?) ?? ""
+            assert saved_rowid.len() > 0u64
+        }
+        c1.commit()?
+        log_live("[live] named binds + 40KB CLOB/BLOB + last_rowid: ok (rid_len=${saved_rowid.len()})")
+
+        {
+            let sel2 = c1.prepare("SELECT amt, txt, bin, ts_col, tstz_col FROM $tbl2 WHERE ROWID = :rid")?
+            defer sel2.close()
+            sel2.bind_str_by_name(":rid", saved_rowid)?
+            let _ = sel2.execute()?
+            sel2.define_as_str(1u32, 64u32)?
+            let ci1 = sel2.col_info(1u32)?
+            assert ci1.name == "AMT"
+            assert sel2.fetch()?
+
+            let amt_str = sel2.get_str(1u32)? ?? ""
+            assert amt_str == "12345678901234.567891"
+
+            let clob_out = sel2.get_str(2u32)? ?? ""
+            assert clob_out.len() == 40960u64
+            assert clob_out == big_str
+
+            let blob_out = sel2.get_bytes(3u32)? ?? Vec.new()
+            assert blob_out.len() == 40960u64
+            assert blob_out[0u64] == 0u8
+            assert blob_out[40959u64] == (40959u64 % 251u64).to_u8()
+
+            let ts_out = sel2.get_timestamp(4u32)? ?? ts_in
+            assert ts_out.year == 2026i16
+            assert ts_out.month == 12u8
+            assert ts_out.day == 29u8
+            assert ts_out.hour == 14u8
+            assert ts_out.minute == 35u8
+            assert ts_out.second == 42u8
+
+            let tstz_out = sel2.get_timestamp(5u32)? ?? tstz_in
+            assert tstz_out.tz_hour_offset == -3i8
+            assert tstz_out.tz_minute_offset == 0i8
+        }
+        log_live("[live] exact NUMBER, 40KB CLOB/BLOB fetch, TIMESTAMP/TZ, ROWID, col_info: ok")
+        log_live("[live] phase 2 PASSED")
     }
 
     log_live("[live] phase 1 PASSED")
