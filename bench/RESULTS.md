@@ -2,8 +2,21 @@
 
 Apples-to-apples benchmark comparing `oracle-client-blood` (release build, ODPI-C `v26.1.0` native C11 FFI) against `python-oracledb 26.2.0` (thick mode, Python 3.14.11) on identical SQL, identical dataset sizes, and the same Oracle Instant Client.
 
-## Environment & Methodology
+## Release History
 
+| Date | `oracle-client-blood` | Blood Compiler | `python-oracledb` | Total Wall Time | Total CPU | Peak Memory | Artifact Size |
+|---|---|---|---|---:|---:|---:|---:|
+| **2026-12-29** | [`v0.1.0`](#v010--2026-12-29) | `0.0.26 (#26b18274)` | `26.2.0` (thick) | `5.45 s` (vs `6.06 s`) | `0.33 s` (vs `0.99 s`) | `18.5 MB` (vs `45.3 MB`) | `440 KB` (vs `32 MB`) |
+
+---
+
+## v0.1.0 — 2026-12-29
+
+### Environment & Methodology
+
+- **Date:** `2026-12-29`
+- **`oracle-client-blood` version:** `v0.1.0` (ODPI-C `v26.1.0`)
+- **Blood compiler version:** `blood 0.0.26 (#26b18274, store vintage #33f2e756)`
 - **Database:** Oracle Database 19c Enterprise Edition (`19.33.0.1.0`) — Autonomous Transaction Processing (Always Free), `sa-saopaulo-1` (1-way TLS)
 - **Client Library:** Oracle Instant Client `23.26` (`arm64`)
 - **Platform:** macOS on Apple Silicon (`arm64`)

@@ -43,6 +43,8 @@ It connects, pings, runs `SELECT 1 FROM DUAL`, reads `v$version`, and executes a
 
 ## Benchmarks
 
+Latest run: **`v0.1.0`** · **2026-12-29** · **Blood `0.0.26 (#26b18274)`** · **ODPI-C `v26.1.0`**
+
 Tested against **Oracle Database 19c ATP** (`sa-saopaulo-1`, 1-way TLS) using **Oracle Instant Client 23.26**, identical SQL, `fetchArraySize = 1000`, and **27,000 rows processed** per run (checksum `35015000` in both drivers):
 
 | Metric | `python-oracledb 26.2.0` (thick) | `oracle-client-blood` (release) | Improvement |
