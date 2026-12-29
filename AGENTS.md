@@ -61,9 +61,10 @@ When you encounter a compiler/stdlib/toolchain bug, misleading diagnostic, or er
 
 1. Search existing issues in `anomalyco/blood` first (`gh issue list -R anomalyco/blood --state all --search "..."`) to avoid duplicates.
 2. Read the matching template under `.github/ISSUE_TEMPLATE/` in `anomalyco/blood` (`compiler_bug.md`, `bug_report.md`, or `feature_request.md`) and follow its exact sections.
-3. Present a short English draft for review before opening an issue.
-4. When opening an issue on `anomalyco/blood`, always reference this repository (`https://github.com/jarede/oracle-client-blood`) as real-world context.
-5. For agent-discovered issues, include the footer `_Clanked with <agent/model, effort> — reviewed by @jarede._` so maintainers have clear attribution.
+3. Include a minimal, self-contained reproduction verified locally (`blood check`, `blood test`, or `blood build`) whenever possible.
+4. Present a short English draft for review before opening an issue.
+5. When opening an issue on `anomalyco/blood`, always reference this repository (`https://github.com/jarede/oracle-client-blood`) as real-world context.
+6. For agent-discovered issues, include the footer using the exact model name and effort: `_Clanked with <agent> (<exact model>, <effort>) — reviewed by @jarede._` (e.g. `_Clanked with Antigravity (Gemini Neon, medium effort) — reviewed by @jarede._`).
 
 ## Secrets & Hygiene
 
