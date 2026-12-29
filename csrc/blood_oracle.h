@@ -169,6 +169,60 @@ int32_t blood_ora_stmt_get_f64(
 
 void blood_ora_stmt_close(uint64_t stmt);
 
+int32_t blood_ora_stmt_set_fetch_array_size(
+    uint64_t stmt,
+    uint32_t array_size,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_bind_i64_array(
+    uint64_t stmt,
+    uint32_t pos,
+    const int64_t *vals,
+    size_t count,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_bind_f64_array(
+    uint64_t stmt,
+    uint32_t pos,
+    const double *vals,
+    size_t count,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_bind_str_array(
+    uint64_t stmt,
+    uint32_t pos,
+    const uint8_t *flat_bytes,
+    size_t flat_len,
+    const uint32_t *offsets,
+    size_t offsets_len,
+    const uint32_t *lengths,
+    size_t lengths_len,
+    uint32_t max_item_bytes,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_execute_many(
+    uint64_t stmt,
+    uint32_t num_iters,
+    uint64_t *out_rows_affected,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+uint64_t blood_ora_now_ns(void);
+
 #ifdef __cplusplus
 }
 #endif

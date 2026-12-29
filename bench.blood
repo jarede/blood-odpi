@@ -1,0 +1,274 @@
+namespace oracle_client
+
+priv const BENCH_ITEMS: u64 = 2000u64
+priv const BENCH_EVENTS: u64 = 3000u64
+priv const BENCH_SELECT_ITERS: u64 = 5u64
+priv const BENCH_SINGLE_UPDATES: u64 = 100u64
+priv const BENCH_FETCH_ARRAY_SIZE: u32 = 1000u32
+
+priv fn ms_since(t0: u64, t1: u64) -> f64 {
+    if t1 <= t0 {
+        return 0.0
+    }
+    (t1 - t0).to_f64() / 1000000.0
+}
+
+priv fn sort_f64(mut xs: Vec<f64>) {
+    let n = xs.len()
+    for i in 0u64..n {
+        for j in (i + 1u64)..n {
+            if xs[j] < xs[i] {
+                let tmp = xs[i]
+                xs[i] = xs[j]
+                xs[j] = tmp
+            }
+        }
+    }
+}
+
+priv fn percentile_sorted(xs: [f64], pct: f64) -> f64 {
+    if xs.len() == 0u64 {
+        return 0.0
+    }
+    let idx = ((xs.len() - 1u64).to_f64() * pct).to_u64()
+    xs[idx]
+}
+
+priv fn region_for(i: u64) -> str {
+    let r = i % 10u64
+    match r {
+        0u64 => "REG-00",
+        1u64 => "REG-01",
+        2u64 => "REG-02",
+        3u64 => "REG-03",
+        4u64 => "REG-04",
+        5u64 => "REG-05",
+        6u64 => "REG-06",
+        7u64 => "REG-07",
+        8u64 => "REG-08",
+        _ => "REG-09",
+    }
+}
+
+priv fn category_for(i: u64) -> str {
+    let c = i % 8u64
+    match c {
+        0u64 => "ALPHA",
+        1u64 => "BETA",
+        2u64 => "GAMMA",
+        3u64 => "DELTA",
+        4u64 => "EPSILON",
+        5u64 => "ZETA",
+        6u64 => "ETA",
+        _ => "THETA",
+    }
+}
+
+priv fn run_cleanup(conn: Conn) needs { OracleSys } fails { OracleError } {
+    let d1 = conn.prepare("DELETE FROM bench_metric_events WHERE item_id BETWEEN :1 AND :2")?
+    defer d1.close()
+    d1.bind_i64(1u32, 1i64)?
+    d1.bind_i64(2u32, BENCH_ITEMS.to_i64())?
+    let _ = d1.execute()?
+
+    let d2 = conn.prepare("DELETE FROM bench_catalog_items WHERE batch_tag = :1")?
+    defer d2.close()
+    d2.bind_str(1u32, "BENCH_RUN")?
+    let _ = d2.execute()?
+    conn.commit()?
+}
+
+pub fn run_bench(cfg: Config) -> u8 needs { OracleSys, std.sys.Stdio } fails { OracleError } {
+    let t_total_start = now_ns()
+
+    // Connect + Ping
+    let t_conn_start = now_ns()
+    let ctx = Context.create(cfg.client_lib_dir)?
+    defer ctx.close()
+    let conn = ctx.connect(cfg)?
+    defer conn.close()
+    conn.ping()?
+    let connect_ms = ms_since(t_conn_start, now_ns())
+
+    // Pre-cleanup (not included in workload timings)
+    run_cleanup(conn)?
+
+    // Workload 1: Bulk INSERT (2,000 catalog items + 3,000 metric events)
+    let cat_ids: Vec<i64> = Vec.with_capacity(BENCH_ITEMS)
+    let cat_regions: Vec<str> = Vec.with_capacity(BENCH_ITEMS)
+    let cat_skus: Vec<str> = Vec.with_capacity(BENCH_ITEMS)
+    let cat_cats: Vec<str> = Vec.with_capacity(BENCH_ITEMS)
+    let cat_prices: Vec<f64> = Vec.with_capacity(BENCH_ITEMS)
+    let cat_statuses: Vec<i64> = Vec.with_capacity(BENCH_ITEMS)
+    let cat_batches: Vec<str> = Vec.with_capacity(BENCH_ITEMS)
+    let cat_notes: Vec<str> = Vec.with_capacity(BENCH_ITEMS)
+
+    for i in 1u64..(BENCH_ITEMS + 1u64) {
+        cat_ids.push(i.to_i64())
+        cat_regions.push(region_for(i).clone())
+        cat_skus.push("SKU-${i}".clone())
+        cat_cats.push(category_for(i).clone())
+        cat_prices.push((i % 500u64).to_f64() * 1.37 + 9.99)
+        cat_statuses.push(1i64)
+        cat_batches.push("BENCH_RUN".clone())
+        cat_notes.push("synthetic catalog note for item ${i}".clone())
+    }
+
+    let evt_ids: Vec<i64> = Vec.with_capacity(BENCH_EVENTS)
+    let evt_items: Vec<i64> = Vec.with_capacity(BENCH_EVENTS)
+    let evt_nodes: Vec<i64> = Vec.with_capacity(BENCH_EVENTS)
+    let evt_states: Vec<i64> = Vec.with_capacity(BENCH_EVENTS)
+    let evt_vals: Vec<f64> = Vec.with_capacity(BENCH_EVENTS)
+    let evt_payloads: Vec<str> = Vec.with_capacity(BENCH_EVENTS)
+
+    for i in 1u64..(BENCH_EVENTS + 1u64) {
+        let item_id = ((i - 1u64) % BENCH_ITEMS) + 1u64
+        evt_ids.push(i.to_i64())
+        evt_items.push(item_id.to_i64())
+        evt_nodes.push(((i % 16u64) + 1u64).to_i64())
+        evt_states.push(1i64)
+        evt_vals.push((i % 1000u64).to_f64() * 0.42 + 1.5)
+        evt_payloads.push("event-payload-${i}-region-${region_for(item_id)}".clone())
+    }
+
+    let t_ins_start = now_ns()
+    let ins_cat = conn.prepare(
+        "INSERT INTO bench_catalog_items (id, region_code, sku_code, category_name, unit_price, status, batch_tag, notes) VALUES (:1, :2, :3, :4, :5, :6, :7, :8)",
+    )?
+    defer ins_cat.close()
+    ins_cat.bind_i64_array(1u32, cat_ids)?
+    ins_cat.bind_str_array(2u32, cat_regions)?
+    ins_cat.bind_str_array(3u32, cat_skus)?
+    ins_cat.bind_str_array(4u32, cat_cats)?
+    ins_cat.bind_f64_array(5u32, cat_prices)?
+    ins_cat.bind_i64_array(6u32, cat_statuses)?
+    ins_cat.bind_str_array(7u32, cat_batches)?
+    ins_cat.bind_str_array(8u32, cat_notes)?
+    let inserted_cat = ins_cat.execute_many(BENCH_ITEMS.to_u32())?
+
+    let ins_evt = conn.prepare(
+        "INSERT INTO bench_metric_events (id, item_id, node_id, state, metric_value, payload) VALUES (:1, :2, :3, :4, :5, :6)",
+    )?
+    defer ins_evt.close()
+    ins_evt.bind_i64_array(1u32, evt_ids)?
+    ins_evt.bind_i64_array(2u32, evt_items)?
+    ins_evt.bind_i64_array(3u32, evt_nodes)?
+    ins_evt.bind_i64_array(4u32, evt_states)?
+    ins_evt.bind_f64_array(5u32, evt_vals)?
+    ins_evt.bind_str_array(6u32, evt_payloads)?
+    let inserted_evt = ins_evt.execute_many(BENCH_EVENTS.to_u32())?
+    conn.commit()?
+    let insert_ms = ms_since(t_ins_start, now_ns())
+
+    // Workload 2: Heavy CTE + JOIN + Aggregation SELECT (5 iterations x 3,000 rows)
+    let select_sql = "WITH item_stats AS (SELECT item_id, COUNT(*) AS evt_cnt, AVG(metric_value) AS avg_val, MAX(metric_value) AS max_val FROM bench_metric_events WHERE state = :1 GROUP BY item_id) SELECT c.id, c.region_code, c.sku_code, c.category_name, c.unit_price, c.status, e.id AS evt_id, e.node_id, e.metric_value, e.payload, s.evt_cnt, s.avg_val, s.max_val FROM bench_catalog_items c JOIN bench_metric_events e ON e.item_id = c.id JOIN item_stats s ON s.item_id = c.id WHERE c.batch_tag = :2 AND c.status = :3 ORDER BY c.region_code, c.id, e.id"
+    let select_durs: Vec<f64> = Vec.with_capacity(BENCH_SELECT_ITERS)
+    let select_rows: u64 = 0u64
+    let checksum: i64 = 0i64
+    let t_sel_start = now_ns()
+    for _ in 0u64..BENCH_SELECT_ITERS {
+        let t_it = now_ns()
+        let sel = conn.prepare(select_sql)?
+        defer sel.close()
+        sel.set_fetch_array_size(BENCH_FETCH_ARRAY_SIZE)?
+        sel.bind_i64(1u32, 1i64)?
+        sel.bind_str(2u32, "BENCH_RUN")?
+        sel.bind_i64(3u32, 1i64)?
+        let _ = sel.execute()?
+        while sel.fetch()? {
+            let cid = sel.get_i64(1u32)? ?? 0i64
+            let _ = sel.get_str(2u32)? ?? ""
+            let _ = sel.get_str(3u32)? ?? ""
+            let _ = sel.get_str(4u32)? ?? ""
+            let _ = sel.get_f64(5u32)? ?? 0.0
+            let _ = sel.get_i64(6u32)? ?? 0i64
+            let eid = sel.get_i64(7u32)? ?? 0i64
+            let _ = sel.get_i64(8u32)? ?? 0i64
+            let _ = sel.get_f64(9u32)? ?? 0.0
+            let _ = sel.get_str(10u32)? ?? ""
+            let _ = sel.get_i64(11u32)? ?? 0i64
+            let _ = sel.get_f64(12u32)? ?? 0.0
+            let _ = sel.get_f64(13u32)? ?? 0.0
+            checksum = checksum + cid + eid
+            select_rows = select_rows + 1u64
+        }
+        select_durs.push(ms_since(t_it, now_ns()))
+    }
+    let select_total_ms = ms_since(t_sel_start, now_ns())
+    sort_f64(mut select_durs)
+    let select_p50_ms = percentile_sorted(select_durs, 0.50)
+    let select_p95_ms = percentile_sorted(select_durs, 0.95)
+
+    // Workload 3: 100 conditional single-row UPDATEs + 1 batch UPDATE of 1,900 rows
+    let upd_single_durs: Vec<f64> = Vec.with_capacity(BENCH_SINGLE_UPDATES)
+    let updated_single: u64 = 0u64
+    let t_upd_single_start = now_ns()
+    let upd_one = conn.prepare(
+        "UPDATE bench_catalog_items SET status = :1, updated_at = SYSTIMESTAMP, notes = :2 WHERE id = :3 AND status = :4",
+    )?
+    defer upd_one.close()
+    for i in 1u64..(BENCH_SINGLE_UPDATES + 1u64) {
+        let t_it = now_ns()
+        upd_one.bind_i64(1u32, 2i64)?
+        upd_one.bind_str(2u32, "updated single ${i}")?
+        upd_one.bind_i64(3u32, i.to_i64())?
+        upd_one.bind_i64(4u32, 1i64)?
+        let res = upd_one.execute()?
+        updated_single = updated_single + res.rows_affected
+        upd_single_durs.push(ms_since(t_it, now_ns()))
+    }
+    let upd_single_total_ms = ms_since(t_upd_single_start, now_ns())
+    sort_f64(mut upd_single_durs)
+    let upd_single_p50_ms = percentile_sorted(upd_single_durs, 0.50)
+    let upd_single_p95_ms = percentile_sorted(upd_single_durs, 0.95)
+
+    let batch_count = BENCH_ITEMS - BENCH_SINGLE_UPDATES
+    let b_status: Vec<i64> = Vec.with_capacity(batch_count)
+    let b_notes: Vec<str> = Vec.with_capacity(batch_count)
+    let b_ids: Vec<i64> = Vec.with_capacity(batch_count)
+    let b_expected: Vec<i64> = Vec.with_capacity(batch_count)
+    for i in (BENCH_SINGLE_UPDATES + 1u64)..(BENCH_ITEMS + 1u64) {
+        b_status.push(2i64)
+        b_notes.push("updated batch ${i}".clone())
+        b_ids.push(i.to_i64())
+        b_expected.push(1i64)
+    }
+
+    let t_upd_batch_start = now_ns()
+    let upd_batch = conn.prepare(
+        "UPDATE bench_catalog_items SET status = :1, updated_at = SYSTIMESTAMP, notes = :2 WHERE id = :3 AND status = :4",
+    )?
+    defer upd_batch.close()
+    upd_batch.bind_i64_array(1u32, b_status)?
+    upd_batch.bind_str_array(2u32, b_notes)?
+    upd_batch.bind_i64_array(3u32, b_ids)?
+    upd_batch.bind_i64_array(4u32, b_expected)?
+    let updated_batch = upd_batch.execute_many(batch_count.to_u32())?
+    conn.commit()?
+    let upd_batch_ms = ms_since(t_upd_batch_start, now_ns())
+
+    // Workload 4: DELETE cleanup (all 5,000 rows)
+    let t_del_start = now_ns()
+    let del_evt = conn.prepare("DELETE FROM bench_metric_events WHERE item_id BETWEEN :1 AND :2")?
+    defer del_evt.close()
+    del_evt.bind_i64(1u32, 1i64)?
+    del_evt.bind_i64(2u32, BENCH_ITEMS.to_i64())?
+    let r_del_evt = del_evt.execute()?
+
+    let del_cat = conn.prepare("DELETE FROM bench_catalog_items WHERE batch_tag = :1")?
+    defer del_cat.close()
+    del_cat.bind_str(1u32, "BENCH_RUN")?
+    let r_del_cat = del_cat.execute()?
+    conn.commit()?
+    let delete_ms = ms_since(t_del_start, now_ns())
+
+    let total_ms = ms_since(t_total_start, now_ns())
+    let inserted_total = inserted_cat + inserted_evt
+    let updated_total = updated_single + updated_batch
+    let deleted_total = r_del_evt.rows_affected + r_del_cat.rows_affected
+
+    println(
+        "BENCH_JSON:{\"driver\":\"oracle-client-blood\",\"connect_ms\":$connect_ms,\"insert_ms\":$insert_ms,\"inserted_rows\":$inserted_total,\"select_total_ms\":$select_total_ms,\"select_p50_ms\":$select_p50_ms,\"select_p95_ms\":$select_p95_ms,\"select_rows\":$select_rows,\"update_single_total_ms\":$upd_single_total_ms,\"update_single_p50_ms\":$upd_single_p50_ms,\"update_single_p95_ms\":$upd_single_p95_ms,\"update_batch_ms\":$upd_batch_ms,\"updated_rows\":$updated_total,\"delete_ms\":$delete_ms,\"deleted_rows\":$deleted_total,\"total_ms\":$total_ms,\"checksum\":$checksum}",
+    )
+    0u8
+}

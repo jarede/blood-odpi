@@ -151,4 +151,54 @@ pub shareable extern service OracleSys {
 
     @target(os: "linux", os: "macos")
     pub fn stmt_close(stmt: u64) = "blood_ora_stmt_close";
+
+    @target(os: "linux", os: "macos")
+    pub fn stmt_set_fetch_array_size(
+        stmt: u64,
+        array_size: u32,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_stmt_set_fetch_array_size";
+
+    @target(os: "linux", os: "macos")
+    pub fn stmt_bind_i64_array(
+        stmt: u64,
+        pos: u32,
+        vals: [i64],
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_stmt_bind_i64_array";
+
+    @target(os: "linux", os: "macos")
+    pub fn stmt_bind_f64_array(
+        stmt: u64,
+        pos: u32,
+        vals: [f64],
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_stmt_bind_f64_array";
+
+    @target(os: "linux", os: "macos")
+    pub fn stmt_bind_str_array(
+        stmt: u64,
+        pos: u32,
+        flat_bytes: [u8],
+        offsets: [u32],
+        lengths: [u32],
+        max_item_bytes: u32,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_stmt_bind_str_array";
+
+    @target(os: "linux", os: "macos")
+    pub fn stmt_execute_many(
+        stmt: u64,
+        num_iters: u32,
+        mut out_rows_affected: u64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_stmt_execute_many";
+
+    @target(os: "linux", os: "macos")
+    pub fn now_ns() -> u64 = "blood_ora_now_ns";
 }

@@ -64,6 +64,10 @@ priv fn run_smoke() -> u8 needs { OracleSys, std.sys.Env, std.sys.Fs, std.sys.St
         client_lib_dir,
     }
 
+    if (resolve_var("ORACLE_BENCH", dotenv) ?? "") == "1" {
+        return run_bench(cfg)?
+    }
+
     let ctx = Context.create(cfg.client_lib_dir)?
     defer ctx.close()
 

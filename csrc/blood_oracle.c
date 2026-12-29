@@ -1,8 +1,10 @@
+#define _POSIX_C_SOURCE 200809L
 #include "blood_oracle.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "dpi.h"
 
@@ -727,4 +729,195 @@ void blood_ora_stmt_close(uint64_t stmt) {
         wrap->dpi_stmt = NULL;
     }
     free(wrap);
+}
+
+int32_t blood_ora_stmt_set_fetch_array_size(
+    uint64_t stmt,
+    uint32_t array_size,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+) {
+    if (stmt == 0) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "stmt is NULL");
+        return -1;
+    }
+    blood_ora_stmt_t *wrap = (blood_ora_stmt_t *)(uintptr_t)stmt;
+    if (dpiStmt_setFetchArraySize(wrap->dpi_stmt, array_size) < 0) {
+        write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+        return -1;
+    }
+    if (out_err_len) {
+        *out_err_len = 0;
+    }
+    return 0;
+}
+
+int32_t blood_ora_stmt_bind_i64_array(
+    uint64_t stmt,
+    uint32_t pos,
+    const int64_t *vals,
+    size_t count,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+) {
+    if (stmt == 0 || (count > 0 && !vals)) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "invalid argument to stmt_bind_i64_array");
+        return -1;
+    }
+    blood_ora_stmt_t *wrap = (blood_ora_stmt_t *)(uintptr_t)stmt;
+    dpiVar *var = NULL;
+    dpiData *data = NULL;
+    if (dpiConn_newVar(wrap->conn->dpi_conn, DPI_ORACLE_TYPE_NUMBER,
+                       DPI_NATIVE_TYPE_INT64, (uint32_t)count, 0, 0, 0,
+                       NULL, &var, &data) < 0) {
+        write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+        return -1;
+    }
+    for (size_t i = 0; i < count; i++) {
+        data[i].isNull = 0;
+        data[i].value.asInt64 = vals[i];
+    }
+    int rc = dpiStmt_bindByPos(wrap->dpi_stmt, pos, var);
+    if (rc < 0) {
+        write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+    } else if (out_err_len) {
+        *out_err_len = 0;
+    }
+    dpiVar_release(var);
+    return rc < 0 ? -1 : 0;
+}
+
+int32_t blood_ora_stmt_bind_f64_array(
+    uint64_t stmt,
+    uint32_t pos,
+    const double *vals,
+    size_t count,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+) {
+    if (stmt == 0 || (count > 0 && !vals)) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "invalid argument to stmt_bind_f64_array");
+        return -1;
+    }
+    blood_ora_stmt_t *wrap = (blood_ora_stmt_t *)(uintptr_t)stmt;
+    dpiVar *var = NULL;
+    dpiData *data = NULL;
+    if (dpiConn_newVar(wrap->conn->dpi_conn, DPI_ORACLE_TYPE_NUMBER,
+                       DPI_NATIVE_TYPE_DOUBLE, (uint32_t)count, 0, 0, 0,
+                       NULL, &var, &data) < 0) {
+        write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+        return -1;
+    }
+    for (size_t i = 0; i < count; i++) {
+        data[i].isNull = 0;
+        data[i].value.asDouble = vals[i];
+    }
+    int rc = dpiStmt_bindByPos(wrap->dpi_stmt, pos, var);
+    if (rc < 0) {
+        write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+    } else if (out_err_len) {
+        *out_err_len = 0;
+    }
+    dpiVar_release(var);
+    return rc < 0 ? -1 : 0;
+}
+
+int32_t blood_ora_stmt_bind_str_array(
+    uint64_t stmt,
+    uint32_t pos,
+    const uint8_t *flat_bytes,
+    size_t flat_len,
+    const uint32_t *offsets,
+    size_t offsets_len,
+    const uint32_t *lengths,
+    size_t lengths_len,
+    uint32_t max_item_bytes,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+) {
+    if (stmt == 0 || offsets_len != lengths_len) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "invalid argument to stmt_bind_str_array");
+        return -1;
+    }
+    size_t count = offsets_len;
+    if (count > 0 && (!offsets || !lengths)) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "offsets or lengths is NULL");
+        return -1;
+    }
+    uint32_t alloc_size = max_item_bytes > 0 ? max_item_bytes : 1;
+    blood_ora_stmt_t *wrap = (blood_ora_stmt_t *)(uintptr_t)stmt;
+    dpiVar *var = NULL;
+    dpiData *data = NULL;
+    if (dpiConn_newVar(wrap->conn->dpi_conn, DPI_ORACLE_TYPE_VARCHAR,
+                       DPI_NATIVE_TYPE_BYTES, (uint32_t)count, alloc_size, 1, 0,
+                       NULL, &var, &data) < 0) {
+        write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+        return -1;
+    }
+    for (size_t i = 0; i < count; i++) {
+        uint32_t off = offsets[i];
+        uint32_t len = lengths[i];
+        if ((size_t)off + (size_t)len > flat_len) {
+            dpiVar_release(var);
+            write_err_msg(err_buf, err_buf_len, out_err_len, "str_array slice out of bounds");
+            return -1;
+        }
+        const char *ptr = (len > 0 && flat_bytes) ? (const char *)(flat_bytes + off) : "";
+        if (dpiVar_setFromBytes(var, (uint32_t)i, ptr, len) < 0) {
+            write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+            dpiVar_release(var);
+            return -1;
+        }
+    }
+    int rc = dpiStmt_bindByPos(wrap->dpi_stmt, pos, var);
+    if (rc < 0) {
+        write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+    } else if (out_err_len) {
+        *out_err_len = 0;
+    }
+    dpiVar_release(var);
+    return rc < 0 ? -1 : 0;
+}
+
+int32_t blood_ora_stmt_execute_many(
+    uint64_t stmt,
+    uint32_t num_iters,
+    uint64_t *out_rows_affected,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+) {
+    if (stmt == 0) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "stmt is NULL");
+        return -1;
+    }
+    blood_ora_stmt_t *wrap = (blood_ora_stmt_t *)(uintptr_t)stmt;
+    if (dpiStmt_executeMany(wrap->dpi_stmt, DPI_MODE_EXEC_DEFAULT, num_iters) < 0) {
+        write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+        return -1;
+    }
+    if (out_rows_affected) {
+        uint64_t row_count = 0;
+        if (dpiStmt_getRowCount(wrap->dpi_stmt, &row_count) < 0) {
+            write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+            return -1;
+        }
+        *out_rows_affected = row_count;
+    }
+    if (out_err_len) {
+        *out_err_len = 0;
+    }
+    return 0;
+}
+
+uint64_t blood_ora_now_ns(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
+        return 0;
+    }
+    return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
 }

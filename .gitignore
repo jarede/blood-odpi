@@ -6,6 +6,8 @@ wallet/
 
 # Build artifacts
 build/
+bench/.venv/
+bench/results/
 *.dylib
 *.so
 *.dll
