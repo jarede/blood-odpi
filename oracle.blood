@@ -1,0 +1,377 @@
+namespace oracle_client
+
+priv const ERR_BUF_CAP: u64 = 1024u64
+priv const VAL_BUF_CAP: u64 = 16384u64
+priv const NAME_BUF_CAP: u64 = 512u64
+
+@derive(std.Eq, std.Show)
+pub struct OracleError {
+    pub op: str,
+    pub message: str,
+}
+
+pub fn OracleError.new(op: str, message: str) -> OracleError {
+    OracleError { op: op.clone(), message: message.clone() }
+}
+
+pub fn OracleError.format(err: OracleError) -> str {
+    "${err.op}: ${err.message}"
+}
+
+pub struct Config {
+    pub user: str,
+    pub password: str,
+    pub connect_string: str,
+    pub client_lib_dir: str,
+}
+
+pub struct ExecResult {
+    pub num_cols: u32,
+    pub rows_affected: u64,
+}
+
+pub struct Context {
+    priv raw: u64,
+}
+
+pub struct Conn {
+    priv raw: u64,
+}
+
+pub struct Stmt {
+    priv raw: u64,
+}
+
+priv fn decode_utf8_prefix(buf: [u8], len: u64) -> str {
+    let n = std.num.min(len, buf.len())
+    let out = Vec.with_capacity(n)
+    for i in 0u64..n {
+        out.push(buf[i])
+    }
+    try {
+        std.text.from_utf8(out)?
+    } catch {
+        _ => "<invalid utf-8>",
+    }
+}
+
+priv fn make_err(op: str, err_buf: [u8], err_len: u64) -> OracleError {
+    if err_len == 0u64 {
+        return OracleError.new(op, "unknown ODPI-C error")
+    }
+    OracleError.new(op, decode_utf8_prefix(err_buf, err_len))
+}
+
+pub fn Context.create(client_lib_dir: str) -> Context needs { OracleSys } fails { OracleError } {
+    let out_ctx: u64 = 0u64
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let lib_bytes = std.bytes.of_str(client_lib_dir)
+    let rc = OracleSys.context_create(
+        lib_bytes,
+        mut out_ctx,
+        mut err_buf,
+        mut err_len,
+    )
+    if rc != 0i32 || out_ctx == 0u64 {
+        fail make_err("context_create", err_buf, err_len)
+    }
+    Context { raw: out_ctx }
+}
+
+pub fn Context.connect(ctx: Context, cfg: Config) -> Conn needs { OracleSys } fails { OracleError } {
+    let out_conn: u64 = 0u64
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let user_bytes = std.bytes.of_str(cfg.user)
+    let pass_bytes = std.bytes.of_str(cfg.password)
+    let cs_bytes = std.bytes.of_str(cfg.connect_string)
+    let rc = OracleSys.conn_create(
+        ctx.raw,
+        user_bytes,
+        pass_bytes,
+        cs_bytes,
+        mut out_conn,
+        mut err_buf,
+        mut err_len,
+    )
+    if rc != 0i32 || out_conn == 0u64 {
+        fail make_err("conn_create", err_buf, err_len)
+    }
+    Conn { raw: out_conn }
+}
+
+pub fn Context.close(ctx: Context) needs { OracleSys } {
+    OracleSys.context_destroy(ctx.raw)
+}
+
+pub fn Conn.ping(conn: Conn) needs { OracleSys } fails { OracleError } {
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.conn_ping(conn.raw, mut err_buf, mut err_len)
+    if rc != 0i32 {
+        fail make_err("conn_ping", err_buf, err_len)
+    }
+}
+
+pub fn Conn.commit(conn: Conn) needs { OracleSys } fails { OracleError } {
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.conn_commit(conn.raw, mut err_buf, mut err_len)
+    if rc != 0i32 {
+        fail make_err("conn_commit", err_buf, err_len)
+    }
+}
+
+pub fn Conn.rollback(conn: Conn) needs { OracleSys } fails { OracleError } {
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.conn_rollback(conn.raw, mut err_buf, mut err_len)
+    if rc != 0i32 {
+        fail make_err("conn_rollback", err_buf, err_len)
+    }
+}
+
+pub fn Conn.prepare(conn: Conn, sql: str) -> Stmt needs { OracleSys } fails { OracleError } {
+    let out_stmt: u64 = 0u64
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let sql_bytes = std.bytes.of_str(sql)
+    let rc = OracleSys.stmt_prepare(
+        conn.raw,
+        sql_bytes,
+        mut out_stmt,
+        mut err_buf,
+        mut err_len,
+    )
+    if rc != 0i32 || out_stmt == 0u64 {
+        fail make_err("stmt_prepare", err_buf, err_len)
+    }
+    Stmt { raw: out_stmt }
+}
+
+pub fn Conn.close(conn: Conn) needs { OracleSys } {
+    OracleSys.conn_close(conn.raw)
+}
+
+pub fn Stmt.bind_i64(stmt: Stmt, pos: u32, val: i64) needs { OracleSys } fails { OracleError } {
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.stmt_bind_i64(stmt.raw, pos, val, mut err_buf, mut err_len)
+    if rc != 0i32 {
+        fail make_err("stmt_bind_i64", err_buf, err_len)
+    }
+}
+
+pub fn Stmt.bind_f64(stmt: Stmt, pos: u32, val: f64) needs { OracleSys } fails { OracleError } {
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.stmt_bind_f64(stmt.raw, pos, val, mut err_buf, mut err_len)
+    if rc != 0i32 {
+        fail make_err("stmt_bind_f64", err_buf, err_len)
+    }
+}
+
+pub fn Stmt.bind_str(stmt: Stmt, pos: u32, val: str) needs { OracleSys } fails { OracleError } {
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let val_bytes = std.bytes.of_str(val)
+    let rc = OracleSys.stmt_bind_str(stmt.raw, pos, val_bytes, mut err_buf, mut err_len)
+    if rc != 0i32 {
+        fail make_err("stmt_bind_str", err_buf, err_len)
+    }
+}
+
+pub fn Stmt.bind_null(stmt: Stmt, pos: u32) needs { OracleSys } fails { OracleError } {
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.stmt_bind_null(stmt.raw, pos, mut err_buf, mut err_len)
+    if rc != 0i32 {
+        fail make_err("stmt_bind_null", err_buf, err_len)
+    }
+}
+
+pub fn Stmt.execute(stmt: Stmt) -> ExecResult needs { OracleSys } fails { OracleError } {
+    let num_cols: u32 = 0u32
+    let rows_affected: u64 = 0u64
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.stmt_execute(
+        stmt.raw,
+        mut num_cols,
+        mut rows_affected,
+        mut err_buf,
+        mut err_len,
+    )
+    if rc != 0i32 {
+        fail make_err("stmt_execute", err_buf, err_len)
+    }
+    ExecResult { num_cols, rows_affected }
+}
+
+pub fn Stmt.fetch(stmt: Stmt) -> bool needs { OracleSys } fails { OracleError } {
+    let found: i32 = 0i32
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.stmt_fetch(stmt.raw, mut found, mut err_buf, mut err_len)
+    if rc != 0i32 {
+        fail make_err("stmt_fetch", err_buf, err_len)
+    }
+    found != 0i32
+}
+
+pub fn Stmt.col_name(stmt: Stmt, col_pos: u32) -> str needs { OracleSys } fails { OracleError } {
+    let name_buf = [0u8; 512]
+    let name_len: u64 = 0u64
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.stmt_col_name(
+        stmt.raw,
+        col_pos,
+        mut name_buf,
+        mut name_len,
+        mut err_buf,
+        mut err_len,
+    )
+    if rc != 0i32 {
+        fail make_err("stmt_col_name", err_buf, err_len)
+    }
+    decode_utf8_prefix(name_buf, name_len)
+}
+
+pub fn Stmt.get_str(stmt: Stmt, col_pos: u32) -> Option<str> needs { OracleSys } fails { OracleError } {
+    let is_null: i32 = 0i32
+    let val_buf = [0u8; 16384]
+    let val_len: u64 = 0u64
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.stmt_get_str(
+        stmt.raw,
+        col_pos,
+        mut is_null,
+        mut val_buf,
+        mut val_len,
+        mut err_buf,
+        mut err_len,
+    )
+    if rc != 0i32 {
+        fail make_err("stmt_get_str", err_buf, err_len)
+    }
+    if is_null != 0i32 {
+        return .None
+    }
+    .Some(decode_utf8_prefix(val_buf, val_len))
+}
+
+pub fn Stmt.get_i64(stmt: Stmt, col_pos: u32) -> Option<i64> needs { OracleSys } fails { OracleError } {
+    let is_null: i32 = 0i32
+    let val: i64 = 0i64
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.stmt_get_i64(
+        stmt.raw,
+        col_pos,
+        mut is_null,
+        mut val,
+        mut err_buf,
+        mut err_len,
+    )
+    if rc != 0i32 {
+        fail make_err("stmt_get_i64", err_buf, err_len)
+    }
+    if is_null != 0i32 {
+        return .None
+    }
+    .Some(val)
+}
+
+pub fn Stmt.get_f64(stmt: Stmt, col_pos: u32) -> Option<f64> needs { OracleSys } fails { OracleError } {
+    let is_null: i32 = 0i32
+    let val: f64 = 0.0
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.stmt_get_f64(
+        stmt.raw,
+        col_pos,
+        mut is_null,
+        mut val,
+        mut err_buf,
+        mut err_len,
+    )
+    if rc != 0i32 {
+        fail make_err("stmt_get_f64", err_buf, err_len)
+    }
+    if is_null != 0i32 {
+        return .None
+    }
+    .Some(val)
+}
+
+pub fn Stmt.close(stmt: Stmt) needs { OracleSys } {
+    OracleSys.stmt_close(stmt.raw)
+}
+
+// ---- .env parsing helper ----
+
+pub fn parse_env_line(line: str) -> Option<(str, str)> {
+    let trimmed = line.trim()
+    if trimmed.len() == 0u64 || trimmed.starts_with("#") {
+        return .None
+    }
+    let eq_idx: Option<u64> = .None
+    for i in 0u64..trimmed.len() {
+        if trimmed.byte(i) == 61u8 {
+            eq_idx = .Some(i)
+            break
+        }
+    }
+    match eq_idx {
+        .None => .None,
+        .Some(pos) => {
+            let key = trimmed[0u64..pos].trim().clone()
+            if key.len() == 0u64 {
+                return .None
+            }
+            let val = trimmed[(pos + 1u64)..trimmed.len()].trim().clone()
+            if val.len() >= 2u64 {
+                let first = val.byte(0u64)
+                let last = val.byte(val.len() - 1u64)
+                if (first == 34u8 && last == 34u8) || (first == 39u8 && last == 39u8) {
+                    val = val[1u64..(val.len() - 1u64)].clone()
+                }
+            }
+            .Some((key, val))
+        },
+    }
+}
+
+test "OracleError format" {
+    let e = OracleError.new("conn_ping", "ORA-03113: end-of-file on communication channel")
+    assert e.format() == "conn_ping: ORA-03113: end-of-file on communication channel"
+}
+
+test "parse_env_line handles comments, blanks, equals in value, and quotes" {
+    assert parse_env_line("") is .None
+    assert parse_env_line("   # comment") is .None
+    match parse_env_line("ORACLE_USER=ADMIN") {
+        .Some((k, v)) => {
+            assert k == "ORACLE_USER"
+            assert v == "ADMIN"
+        },
+        .None => assert false,
+    }
+    match parse_env_line("ORACLE_CONNECT_STRING=(description=(address=(protocol=tcps)(port=1521)))") {
+        .Some((k, v)) => {
+            assert k == "ORACLE_CONNECT_STRING"
+            assert v == "(description=(address=(protocol=tcps)(port=1521)))"
+        },
+        .None => assert false,
+    }
+    match parse_env_line("ORACLE_PASSWORD=\"my=secret\"") {
+        .Some((k, v)) => {
+            assert k == "ORACLE_PASSWORD"
+            assert v == "my=secret"
+        },
+        .None => assert false,
+    }
+}

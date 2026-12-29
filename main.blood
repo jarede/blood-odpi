@@ -1,0 +1,121 @@
+namespace oracle_client
+
+priv fn lookup_env_entry(entries: Vec<(str, str)>, key: str) -> Option<str> {
+    for (k, v) in entries {
+        if k == key {
+            return .Some(v.clone())
+        }
+    }
+    .None
+}
+
+priv fn load_dotenv(path: str) -> Vec<(str, str)> needs { std.sys.Fs } {
+    let out: Vec<(str, str)> = Vec.new()
+    let text = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        _ => return out,
+    }
+    for line in text.split("\n") {
+        if parse_env_line(line) is .Some(pair) {
+            out.push(pair)
+        }
+    }
+    out
+}
+
+priv fn resolve_var(name: str, dotenv: Vec<(str, str)>) -> Option<str> needs { std.sys.Env } {
+    if std.sys.Env.var(name) is .Some(v) {
+        if v.len() > 0u64 {
+            return .Some(v)
+        }
+    }
+    lookup_env_entry(dotenv, name)
+}
+
+priv fn println(msg: str) needs { std.sys.Stdio } {
+    try {
+        let _ = std.sys.Stdio.write_out("$msg\n")?
+    } catch {
+        _ => (),
+    }
+}
+
+priv fn run_smoke() -> u8 needs { OracleSys, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { OracleError } {
+    let dotenv = load_dotenv(".env")
+    let user = resolve_var("ORACLE_USER", dotenv) ?? {
+        std.sys.Stdio.eprintln("Missing ORACLE_USER (set env var or add to .env)")
+        return 2u8
+    }
+    let password = resolve_var("ORACLE_PASSWORD", dotenv) ?? {
+        std.sys.Stdio.eprintln("Missing ORACLE_PASSWORD (set env var or add to .env)")
+        return 2u8
+    }
+    let connect_string = resolve_var("ORACLE_CONNECT_STRING", dotenv) ?? {
+        std.sys.Stdio.eprintln("Missing ORACLE_CONNECT_STRING (set env var or add to .env)")
+        return 2u8
+    }
+    let client_lib_dir = resolve_var("ORACLE_CLIENT_LIB_DIR", dotenv) ?? ""
+
+    let cfg = Config {
+        user,
+        password,
+        connect_string,
+        client_lib_dir,
+    }
+
+    let ctx = Context.create(cfg.client_lib_dir)?
+    defer ctx.close()
+
+    let conn = ctx.connect(cfg)?
+    defer conn.close()
+
+    conn.ping()?
+    println("ping: ok")
+
+    // 1. SELECT 1 FROM DUAL
+    let s1 = conn.prepare("SELECT 1 FROM DUAL")?
+    defer s1.close()
+    let _ = s1.execute()?
+    if s1.fetch()? {
+        let v = s1.get_i64(1u32)? ?? 0i64
+        println("SELECT 1 FROM DUAL => $v")
+    }
+
+    // 2. SELECT banner_full FROM v$version
+    let s2 = conn.prepare("SELECT banner_full FROM v$$version")?
+    defer s2.close()
+    let _ = s2.execute()?
+    if s2.fetch()? {
+        let banner = s2.get_str(1u32)? ?? ""
+        println("version => $banner")
+    }
+
+    // 3. Parameterized bind query
+    let s3 = conn.prepare("SELECT :1 + :2 AS total, :3 AS greeting FROM DUAL")?
+    defer s3.close()
+    s3.bind_i64(1u32, 20i64)?
+    s3.bind_i64(2u32, 22i64)?
+    s3.bind_str(3u32, "Hello from Blood + ODPI-C!")?
+    let _ = s3.execute()?
+    if s3.fetch()? {
+        let total = s3.get_i64(1u32)? ?? 0i64
+        let greeting = s3.get_str(2u32)? ?? ""
+        println("total=$total, greeting=$greeting")
+    }
+
+    0u8
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    provide { oracle_client.OracleSys } {
+        try {
+            run_smoke()?
+        } catch {
+            err => {
+                std.sys.Stdio.eprintln("error: ${err.format()}")
+                1u8
+            },
+        }
+    }
+}

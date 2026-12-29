@@ -1,0 +1,154 @@
+namespace oracle_client
+
+pub shareable extern service OracleSys {
+    @target(os: "linux", os: "macos")
+    pub fn context_create(
+        lib_dir: [u8],
+        mut out_ctx: u64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_context_create";
+
+    @target(os: "linux", os: "macos")
+    pub fn context_destroy(ctx: u64) = "blood_ora_context_destroy";
+
+    @target(os: "linux", os: "macos")
+    pub fn conn_create(
+        ctx: u64,
+        user: [u8],
+        pass: [u8],
+        conn_str: [u8],
+        mut out_conn: u64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_conn_create";
+
+    @target(os: "linux", os: "macos")
+    pub fn conn_ping(
+        conn: u64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_conn_ping";
+
+    @target(os: "linux", os: "macos")
+    pub fn conn_commit(
+        conn: u64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_conn_commit";
+
+    @target(os: "linux", os: "macos")
+    pub fn conn_rollback(
+        conn: u64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_conn_rollback";
+
+    @target(os: "linux", os: "macos")
+    pub fn conn_close(conn: u64) = "blood_ora_conn_close";
+
+    @target(os: "linux", os: "macos")
+    pub fn stmt_prepare(
+        conn: u64,
+        sql: [u8],
+        mut out_stmt: u64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_stmt_prepare";
+
+    @target(os: "linux", os: "macos")
+    pub fn stmt_bind_i64(
+        stmt: u64,
+        pos: u32,
+        val: i64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_stmt_bind_i64";
+
+    @target(os: "linux", os: "macos")
+    pub fn stmt_bind_f64(
+        stmt: u64,
+        pos: u32,
+        val: f64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_stmt_bind_f64";
+
+    @target(os: "linux", os: "macos")
+    pub fn stmt_bind_str(
+        stmt: u64,
+        pos: u32,
+        val: [u8],
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_stmt_bind_str";
+
+    @target(os: "linux", os: "macos")
+    pub fn stmt_bind_null(
+        stmt: u64,
+        pos: u32,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_stmt_bind_null";
+
+    @target(os: "linux", os: "macos")
+    pub fn stmt_execute(
+        stmt: u64,
+        mut out_num_cols: u32,
+        mut out_rows_affected: u64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_stmt_execute";
+
+    @target(os: "linux", os: "macos")
+    pub fn stmt_fetch(
+        stmt: u64,
+        mut out_found: i32,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_stmt_fetch";
+
+    @target(os: "linux", os: "macos")
+    pub fn stmt_col_name(
+        stmt: u64,
+        col_pos: u32,
+        mut name_buf: [u8],
+        mut out_len: u64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_stmt_col_name";
+
+    @target(os: "linux", os: "macos")
+    pub fn stmt_get_str(
+        stmt: u64,
+        col_pos: u32,
+        mut out_is_null: i32,
+        mut val_buf: [u8],
+        mut out_len: u64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_stmt_get_str";
+
+    @target(os: "linux", os: "macos")
+    pub fn stmt_get_i64(
+        stmt: u64,
+        col_pos: u32,
+        mut out_is_null: i32,
+        mut out_val: i64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_stmt_get_i64";
+
+    @target(os: "linux", os: "macos")
+    pub fn stmt_get_f64(
+        stmt: u64,
+        col_pos: u32,
+        mut out_is_null: i32,
+        mut out_val: f64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_stmt_get_f64";
+
+    @target(os: "linux", os: "macos")
+    pub fn stmt_close(stmt: u64) = "blood_ora_stmt_close";
+}

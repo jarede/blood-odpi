@@ -1,0 +1,176 @@
+#ifndef BLOOD_ORACLE_H
+#define BLOOD_ORACLE_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* All functions return 0 on success and non-zero on failure.
+ * String inputs are (ptr, len) UTF-8 slices (not required to be NUL-terminated).
+ * Opaque handles (ctx, conn, stmt) are passed as uint64_t.
+ * On failure, err_buf receives a UTF-8 message and *out_err_len its byte length. */
+
+int32_t blood_ora_context_create(
+    const uint8_t *lib_dir,
+    size_t lib_dir_len,
+    uint64_t *out_ctx,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+void blood_ora_context_destroy(uint64_t ctx);
+
+int32_t blood_ora_conn_create(
+    uint64_t ctx,
+    const uint8_t *user,
+    size_t user_len,
+    const uint8_t *pass,
+    size_t pass_len,
+    const uint8_t *conn_str,
+    size_t conn_str_len,
+    uint64_t *out_conn,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_conn_ping(
+    uint64_t conn,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_conn_commit(
+    uint64_t conn,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_conn_rollback(
+    uint64_t conn,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+void blood_ora_conn_close(uint64_t conn);
+
+int32_t blood_ora_stmt_prepare(
+    uint64_t conn,
+    const uint8_t *sql,
+    size_t sql_len,
+    uint64_t *out_stmt,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_bind_i64(
+    uint64_t stmt,
+    uint32_t pos,
+    int64_t val,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_bind_f64(
+    uint64_t stmt,
+    uint32_t pos,
+    double val,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_bind_str(
+    uint64_t stmt,
+    uint32_t pos,
+    const uint8_t *val,
+    size_t val_len,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_bind_null(
+    uint64_t stmt,
+    uint32_t pos,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_execute(
+    uint64_t stmt,
+    uint32_t *out_num_cols,
+    uint64_t *out_rows_affected,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_fetch(
+    uint64_t stmt,
+    int32_t *out_found,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_col_name(
+    uint64_t stmt,
+    uint32_t col_pos,
+    uint8_t *name_buf,
+    size_t name_buf_len,
+    uint64_t *out_len,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_get_str(
+    uint64_t stmt,
+    uint32_t col_pos,
+    int32_t *out_is_null,
+    uint8_t *val_buf,
+    size_t val_buf_len,
+    uint64_t *out_len,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_get_i64(
+    uint64_t stmt,
+    uint32_t col_pos,
+    int32_t *out_is_null,
+    int64_t *out_val,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_get_f64(
+    uint64_t stmt,
+    uint32_t col_pos,
+    int32_t *out_is_null,
+    double *out_val,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+void blood_ora_stmt_close(uint64_t stmt);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* BLOOD_ORACLE_H */

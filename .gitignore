@@ -1,0 +1,16 @@
+# Secrets & local config
+.env
+.env.*
+!.env.example
+wallet/
+
+# Build artifacts
+build/
+*.dylib
+*.so
+*.dll
+*.o
+*.a
+
+# OS
+.DS_Store

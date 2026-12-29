@@ -1,0 +1,19 @@
+Package {
+    name: "oracle_client"
+    version: "0.1.0"
+    entry: "oracle_client.main"
+    ffi: Ffi {
+        symbols: ["blood_ora_*"]
+        macos: Link {
+            c_sources: ["vendor/odpi/embed/dpi.c", "csrc/blood_oracle.c"]
+            include_dirs: ["vendor/odpi/include", "vendor/odpi/src", "csrc"]
+            c_flags: ["-std=c11", "-O2", "-Wno-unused-parameter"]
+        }
+        linux: Link {
+            c_sources: ["vendor/odpi/embed/dpi.c", "csrc/blood_oracle.c"]
+            include_dirs: ["vendor/odpi/include", "vendor/odpi/src", "csrc"]
+            c_flags: ["-std=c11", "-O2", "-Wno-unused-parameter"]
+            libs: ["dl", "pthread"]
+        }
+    }
+}
