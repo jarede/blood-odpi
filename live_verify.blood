@@ -1,0 +1,163 @@
+namespace oracle_client
+
+priv fn log_live(msg: str) needs { std.sys.Stdio } {
+    try {
+        let _ = std.sys.Stdio.write_out("$msg\n")?
+    } catch {
+        _ => (),
+    }
+}
+
+priv fn drop_table_quiet(conn: Conn, name: str) needs { OracleSys } {
+    try {
+        let _ = conn.exec_dml("DROP TABLE $name PURGE")?
+    } catch {
+        _ => (),
+    }
+}
+
+pub fn run_live_tests(cfg: Config) -> u8 needs { OracleSys, std.sys.Stdio } fails { OracleError } {
+    log_live("[live] starting phase 1 tests (v0.2.0)")
+
+    let ctx = Context.create(cfg.client_lib_dir)?
+    defer ctx.close()
+
+    // 1. Pool create, acquire, counts, release
+    let pcfg = PoolConfig {
+        user: cfg.user.clone(),
+        password: cfg.password.clone(),
+        connect_string: cfg.connect_string.clone(),
+        min_sessions: 1u32,
+        max_sessions: 4u32,
+        session_increment: 1u32,
+        timeout_secs: 60u32,
+        wait_timeout_ms: 5000u32,
+        ping_interval_secs: 60i32,
+        get_mode: .TimedWait,
+    }
+    let pool = ctx.create_pool(pcfg)?
+    defer pool.close()
+
+    let tbl = "test_ocb_p1_tmp"
+
+    {
+        let c1 = pool.acquire()?
+        defer c1.close()
+        c1.set_call_timeout(15000u32)?
+        c1.set_stmt_cache_size(40u32)?
+
+        drop_table_quiet(c1, tbl)
+        let _ = c1.exec_dml("CREATE TABLE $tbl (id NUMBER PRIMARY KEY, label VARCHAR2(64))")?
+        defer drop_table_quiet(c1, tbl)
+
+        {
+            let c2 = pool.acquire()?
+            defer c2.close()
+            c2.set_call_timeout(15000u32)?
+
+            let open_n = pool.open_count()?
+            let busy_n = pool.busy_count()?
+            assert open_n >= 2u32
+            assert busy_n == 2u32
+            log_live("[live] pool acquired 2 conns (open=$open_n, busy=$busy_n)")
+
+            // 2. ORA-00942 table or view does not exist
+            let got_942 = try {
+                let _ = c1.exec_dml("SELECT 1 FROM test_ocb_does_not_exist_99999")?
+                false
+            } catch {
+                err => err.is_table_or_view_not_found(),
+            }
+            assert got_942
+            log_live("[live] ORA-00942 detection: ok")
+
+            // 3. Autocommit insert
+            {
+                let ins_ac = c1.prepare("INSERT INTO $tbl (id, label) VALUES (:1, :2)")?
+                defer ins_ac.close()
+                ins_ac.bind_i64(1u32, 1i64)?
+                ins_ac.bind_str(2u32, "row-one")?
+                let r_ac = ins_ac.execute_autocommit()?
+                assert r_ac.rows_affected == 1u64
+            }
+            log_live("[live] execute_autocommit: ok")
+
+            // Verify visible on c2 immediately
+            {
+                let chk = c2.prepare("SELECT label FROM $tbl WHERE id = :1")?
+                defer chk.close()
+                chk.bind_i64(1u32, 1i64)?
+                let _ = chk.execute()?
+                assert chk.fetch()?
+                let lbl = chk.get_str(1u32)? ?? ""
+                assert lbl == "row-one"
+            }
+
+            // 4. ORA-00001 unique constraint violation
+            let got_001 = try {
+                let dup = c1.prepare("INSERT INTO $tbl (id, label) VALUES (:1, :2)")?
+                defer dup.close()
+                dup.bind_i64(1u32, 1i64)?
+                dup.bind_str(2u32, "dup")?
+                let _ = dup.execute()?
+                false
+            } catch {
+                err => err.is_unique_violation(),
+            }
+            assert got_001
+            log_live("[live] ORA-00001 unique violation detection: ok")
+
+            // 5. ORA-00054 resource busy (SELECT FOR UPDATE NOWAIT)
+            {
+                let lock1 = c1.prepare("SELECT id FROM $tbl WHERE id = :1 FOR UPDATE")?
+                defer lock1.close()
+                lock1.bind_i64(1u32, 1i64)?
+                let _ = lock1.execute()?
+                assert lock1.fetch()?
+
+                let got_054 = try {
+                    let lock2 = c2.prepare("SELECT id FROM $tbl WHERE id = :1 FOR UPDATE NOWAIT")?
+                    defer lock2.close()
+                    lock2.bind_i64(1u32, 1i64)?
+                    let _ = lock2.execute()?
+                    false
+                } catch {
+                    err => err.is_resource_busy(),
+                }
+                c1.rollback()?
+                assert got_054
+            }
+            log_live("[live] ORA-00054 FOR UPDATE NOWAIT detection: ok")
+
+            // 6. Tx helper rollback test
+            {
+                let tx = c1.begin_tx()
+                defer tx.rollback_if_uncommitted()
+                let ins_rb = c1.prepare("INSERT INTO $tbl (id, label) VALUES (:1, :2)")?
+                defer ins_rb.close()
+                ins_rb.bind_i64(1u32, 2i64)?
+                ins_rb.bind_str(2u32, "should-rollback")?
+                let _ = ins_rb.execute()?
+                tx.rollback()?
+            }
+
+            {
+                let cnt_stmt = c2.prepare("SELECT COUNT(*) FROM $tbl")?
+                defer cnt_stmt.close()
+                let _ = cnt_stmt.execute()?
+                assert cnt_stmt.fetch()?
+                let cnt = cnt_stmt.get_i64(1u32)? ?? -1i64
+                assert cnt == 1i64
+            }
+            log_live("[live] tx rollback verification: ok")
+        }
+
+        // c2 and all its statements are now closed, so busy_count must be 1
+        let busy_after = pool.busy_count()?
+        assert busy_after == 1u32
+        log_live("[live] pool release verified (busy_after=$busy_after)")
+    }
+
+    log_live("[live] phase 1 PASSED")
+    0u8
+}

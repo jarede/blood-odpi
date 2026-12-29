@@ -3,19 +3,95 @@ namespace oracle_client
 priv const ERR_BUF_CAP: u64 = 1024u64
 priv const VAL_BUF_CAP: u64 = 16384u64
 priv const NAME_BUF_CAP: u64 = 512u64
+priv const MODE_EXEC_COMMIT_ON_SUCCESS: u32 = 0x20u32
 
 @derive(std.Eq, std.Show)
 pub struct OracleError {
     pub op: str,
+    pub ora_code: i32,
+    pub is_recoverable: bool,
     pub message: str,
 }
 
 pub fn OracleError.new(op: str, message: str) -> OracleError {
-    OracleError { op: op.clone(), message: message.clone() }
+    OracleError { op: op.clone(), ora_code: 0i32, is_recoverable: false, message: message.clone() }
+}
+
+pub fn OracleError.with_code(op: str, ora_code: i32, is_recoverable: bool, message: str) -> OracleError {
+    OracleError { op: op.clone(), ora_code, is_recoverable, message: message.clone() }
 }
 
 pub fn OracleError.format(err: OracleError) -> str {
     "${err.op}: ${err.message}"
+}
+
+pub fn OracleError.is_unique_violation(err: OracleError) -> bool {
+    err.ora_code == 1i32
+}
+
+pub fn OracleError.is_resource_busy(err: OracleError) -> bool {
+    err.ora_code == 54i32
+}
+
+pub fn OracleError.is_table_or_view_not_found(err: OracleError) -> bool {
+    err.ora_code == 942i32
+}
+
+pub fn OracleError.is_call_timeout(err: OracleError) -> bool {
+    err.ora_code == 3156i32 || err.ora_code == 3136i32
+}
+
+pub fn OracleError.is_connection_lost(err: OracleError) -> bool {
+    err.is_recoverable
+        || err.ora_code == 3113i32
+        || err.ora_code == 3114i32
+        || err.ora_code == 3135i32
+        || err.ora_code == 12541i32
+        || err.ora_code == 12514i32
+}
+
+pub enum PoolGetMode {
+    Wait,
+    NoWait,
+    ForceGet,
+    TimedWait,
+}
+
+priv fn pool_get_mode_code(m: PoolGetMode) -> u32 {
+    match m {
+        .Wait => 0u32,
+        .NoWait => 1u32,
+        .ForceGet => 2u32,
+        .TimedWait => 3u32,
+    }
+}
+
+pub struct PoolConfig {
+    pub user: str,
+    pub password: str,
+    pub connect_string: str,
+    pub min_sessions: u32,
+    pub max_sessions: u32,
+    pub session_increment: u32,
+    pub timeout_secs: u32,
+    pub wait_timeout_ms: u32,
+    pub ping_interval_secs: i32,
+    pub get_mode: PoolGetMode,
+}
+
+pub fn PoolConfig.from_config(cfg: Config) -> PoolConfig {
+    PoolConfig {
+        user: cfg.user.clone(),
+        password: cfg.password.clone(),
+        connect_string: cfg.connect_string.clone(),
+        min_sessions: 1u32,
+        max_sessions: 4u32,
+        session_increment: 1u32,
+        timeout_secs: 60u32,
+        wait_timeout_ms: 5000u32,
+        ping_interval_secs: 60i32,
+        get_mode: .TimedWait,
+    }
 }
 
 pub struct Config {
@@ -34,8 +110,17 @@ pub struct Context {
     priv raw: u64,
 }
 
+pub struct Pool {
+    priv raw: u64,
+}
+
 pub struct Conn {
     priv raw: u64,
+}
+
+pub struct Tx {
+    priv raw_conn: u64,
+    pub committed: bool,
 }
 
 pub struct Stmt {
@@ -55,11 +140,13 @@ priv fn decode_utf8_prefix(buf: [u8], len: u64) -> str {
     }
 }
 
-priv fn make_err(op: str, err_buf: [u8], err_len: u64) -> OracleError {
+priv fn make_err(op: str, err_buf: [u8], err_len: u64) -> OracleError needs { OracleSys } {
+    let code = OracleSys.last_err_code()
+    let recoverable = OracleSys.last_err_recoverable() != 0i32
     if err_len == 0u64 {
-        return OracleError.new(op, "unknown ODPI-C error")
+        return OracleError.with_code(op, code, recoverable, "unknown ODPI-C error")
     }
-    OracleError.new(op, decode_utf8_prefix(err_buf, err_len))
+    OracleError.with_code(op, code, recoverable, decode_utf8_prefix(err_buf, err_len))
 }
 
 pub fn Context.create(client_lib_dir: str) -> Context needs { OracleSys } fails { OracleError } {
@@ -101,8 +188,74 @@ pub fn Context.connect(ctx: Context, cfg: Config) -> Conn needs { OracleSys } fa
     Conn { raw: out_conn }
 }
 
+pub fn Context.create_pool(ctx: Context, pcfg: PoolConfig) -> Pool needs { OracleSys } fails { OracleError } {
+    let out_pool: u64 = 0u64
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let user_bytes = std.bytes.of_str(pcfg.user)
+    let pass_bytes = std.bytes.of_str(pcfg.password)
+    let cs_bytes = std.bytes.of_str(pcfg.connect_string)
+    let rc = OracleSys.pool_create(
+        ctx.raw,
+        user_bytes,
+        pass_bytes,
+        cs_bytes,
+        pcfg.min_sessions,
+        pcfg.max_sessions,
+        pcfg.session_increment,
+        pcfg.timeout_secs,
+        pcfg.wait_timeout_ms,
+        pcfg.ping_interval_secs,
+        pool_get_mode_code(pcfg.get_mode),
+        mut out_pool,
+        mut err_buf,
+        mut err_len,
+    )
+    if rc != 0i32 || out_pool == 0u64 {
+        fail make_err("pool_create", err_buf, err_len)
+    }
+    Pool { raw: out_pool }
+}
+
 pub fn Context.close(ctx: Context) needs { OracleSys } {
     OracleSys.context_destroy(ctx.raw)
+}
+
+pub fn Pool.acquire(pool: Pool) -> Conn needs { OracleSys } fails { OracleError } {
+    let out_conn: u64 = 0u64
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.pool_acquire(pool.raw, mut out_conn, mut err_buf, mut err_len)
+    if rc != 0i32 || out_conn == 0u64 {
+        fail make_err("pool_acquire", err_buf, err_len)
+    }
+    Conn { raw: out_conn }
+}
+
+pub fn Pool.open_count(pool: Pool) -> u32 needs { OracleSys } fails { OracleError } {
+    let count: u32 = 0u32
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.pool_open_count(pool.raw, mut count, mut err_buf, mut err_len)
+    if rc != 0i32 {
+        fail make_err("pool_open_count", err_buf, err_len)
+    }
+    count
+}
+
+pub fn Pool.busy_count(pool: Pool) -> u32 needs { OracleSys } fails { OracleError } {
+    let count: u32 = 0u32
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.pool_busy_count(pool.raw, mut count, mut err_buf, mut err_len)
+    if rc != 0i32 {
+        fail make_err("pool_busy_count", err_buf, err_len)
+    }
+    count
+}
+
+pub fn Pool.close(pool: Pool) needs { OracleSys } {
+    OracleSys.pool_close(pool.raw)
 }
 
 pub fn Conn.ping(conn: Conn) needs { OracleSys } fails { OracleError } {
@@ -129,6 +282,72 @@ pub fn Conn.rollback(conn: Conn) needs { OracleSys } fails { OracleError } {
     let rc = OracleSys.conn_rollback(conn.raw, mut err_buf, mut err_len)
     if rc != 0i32 {
         fail make_err("conn_rollback", err_buf, err_len)
+    }
+}
+
+pub fn Conn.set_call_timeout(conn: Conn, timeout_ms: u32) needs { OracleSys } fails { OracleError } {
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.conn_set_call_timeout(conn.raw, timeout_ms, mut err_buf, mut err_len)
+    if rc != 0i32 {
+        fail make_err("conn_set_call_timeout", err_buf, err_len)
+    }
+}
+
+pub fn Conn.set_stmt_cache_size(conn: Conn, cache_size: u32) needs { OracleSys } fails { OracleError } {
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.conn_set_stmt_cache_size(conn.raw, cache_size, mut err_buf, mut err_len)
+    if rc != 0i32 {
+        fail make_err("conn_set_stmt_cache_size", err_buf, err_len)
+    }
+}
+
+pub fn Conn.break_execution(conn: Conn) needs { OracleSys } fails { OracleError } {
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.conn_break_execution(conn.raw, mut err_buf, mut err_len)
+    if rc != 0i32 {
+        fail make_err("conn_break_execution", err_buf, err_len)
+    }
+}
+
+pub fn Conn.exec_dml(conn: Conn, sql: str) -> u64 needs { OracleSys } fails { OracleError } {
+    let stmt = conn.prepare(sql)?
+    defer stmt.close()
+    let res = stmt.execute()?
+    res.rows_affected
+}
+
+pub fn Conn.begin_tx(conn: Conn) -> Tx {
+    Tx { raw_conn: conn.raw, committed: false }
+}
+
+pub fn Tx.commit(mut tx: Tx) needs { OracleSys } fails { OracleError } {
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.conn_commit(tx.raw_conn, mut err_buf, mut err_len)
+    if rc != 0i32 {
+        fail make_err("tx_commit", err_buf, err_len)
+    }
+    tx.committed = true
+}
+
+pub fn Tx.rollback(mut tx: Tx) needs { OracleSys } fails { OracleError } {
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.conn_rollback(tx.raw_conn, mut err_buf, mut err_len)
+    if rc != 0i32 {
+        fail make_err("tx_rollback", err_buf, err_len)
+    }
+    tx.committed = true
+}
+
+pub fn Tx.rollback_if_uncommitted(tx: Tx) needs { OracleSys } {
+    if !tx.committed {
+        let err_buf = [0u8; 1024]
+        let err_len: u64 = 0u64
+        let _ = OracleSys.conn_rollback(tx.raw_conn, mut err_buf, mut err_len)
     }
 }
 
@@ -205,6 +424,25 @@ pub fn Stmt.execute(stmt: Stmt) -> ExecResult needs { OracleSys } fails { Oracle
     )
     if rc != 0i32 {
         fail make_err("stmt_execute", err_buf, err_len)
+    }
+    ExecResult { num_cols, rows_affected }
+}
+
+pub fn Stmt.execute_autocommit(stmt: Stmt) -> ExecResult needs { OracleSys } fails { OracleError } {
+    let num_cols: u32 = 0u32
+    let rows_affected: u64 = 0u64
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.stmt_execute_mode(
+        stmt.raw,
+        MODE_EXEC_COMMIT_ON_SUCCESS,
+        mut num_cols,
+        mut rows_affected,
+        mut err_buf,
+        mut err_len,
+    )
+    if rc != 0i32 {
+        fail make_err("stmt_execute_autocommit", err_buf, err_len)
     }
     ExecResult { num_cols, rows_affected }
 }
@@ -439,9 +677,14 @@ pub fn parse_env_line(line: str) -> Option<(str, str)> {
     }
 }
 
-test "OracleError format" {
+test "OracleError format and helpers" {
     let e = OracleError.new("conn_ping", "ORA-03113: end-of-file on communication channel")
     assert e.format() == "conn_ping: ORA-03113: end-of-file on communication channel"
+    assert OracleError.with_code("ins", 1i32, false, "unique").is_unique_violation()
+    assert OracleError.with_code("sel", 54i32, false, "busy").is_resource_busy()
+    assert OracleError.with_code("sel", 942i32, false, "missing").is_table_or_view_not_found()
+    assert OracleError.with_code("exec", 3156i32, false, "timeout").is_call_timeout()
+    assert OracleError.with_code("exec", 3113i32, true, "eof").is_connection_lost()
 }
 
 test "pack_str_array packs offsets, lengths, and max_len" {

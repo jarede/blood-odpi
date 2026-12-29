@@ -24,6 +24,56 @@ int32_t blood_ora_context_create(
 
 void blood_ora_context_destroy(uint64_t ctx);
 
+int32_t blood_ora_last_err_code(void);
+int32_t blood_ora_last_err_recoverable(void);
+
+int32_t blood_ora_pool_create(
+    uint64_t ctx,
+    const uint8_t *user,
+    size_t user_len,
+    const uint8_t *pass,
+    size_t pass_len,
+    const uint8_t *conn_str,
+    size_t conn_str_len,
+    uint32_t min_sessions,
+    uint32_t max_sessions,
+    uint32_t session_increment,
+    uint32_t timeout_secs,
+    uint32_t wait_timeout_ms,
+    int32_t ping_interval_secs,
+    uint32_t get_mode,
+    uint64_t *out_pool,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_pool_acquire(
+    uint64_t pool,
+    uint64_t *out_conn,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_pool_open_count(
+    uint64_t pool,
+    uint32_t *out_count,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_pool_busy_count(
+    uint64_t pool,
+    uint32_t *out_count,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+void blood_ora_pool_close(uint64_t pool);
+
 int32_t blood_ora_conn_create(
     uint64_t ctx,
     const uint8_t *user,
@@ -53,6 +103,29 @@ int32_t blood_ora_conn_commit(
 );
 
 int32_t blood_ora_conn_rollback(
+    uint64_t conn,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_conn_set_call_timeout(
+    uint64_t conn,
+    uint32_t timeout_ms,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_conn_set_stmt_cache_size(
+    uint64_t conn,
+    uint32_t cache_size,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_conn_break_execution(
     uint64_t conn,
     uint8_t *err_buf,
     size_t err_buf_len,
@@ -109,6 +182,16 @@ int32_t blood_ora_stmt_bind_null(
 
 int32_t blood_ora_stmt_execute(
     uint64_t stmt,
+    uint32_t *out_num_cols,
+    uint64_t *out_rows_affected,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_execute_mode(
+    uint64_t stmt,
+    uint32_t mode_flags,
     uint32_t *out_num_cols,
     uint64_t *out_rows_affected,
     uint8_t *err_buf,

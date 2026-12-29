@@ -13,6 +13,57 @@ pub shareable extern service OracleSys {
     pub fn context_destroy(ctx: u64) = "blood_ora_context_destroy";
 
     @target(os: "linux", os: "macos")
+    pub fn last_err_code() -> i32 = "blood_ora_last_err_code";
+
+    @target(os: "linux", os: "macos")
+    pub fn last_err_recoverable() -> i32 = "blood_ora_last_err_recoverable";
+
+    @target(os: "linux", os: "macos")
+    pub fn pool_create(
+        ctx: u64,
+        user: [u8],
+        pass: [u8],
+        conn_str: [u8],
+        min_sessions: u32,
+        max_sessions: u32,
+        session_increment: u32,
+        timeout_secs: u32,
+        wait_timeout_ms: u32,
+        ping_interval_secs: i32,
+        get_mode: u32,
+        mut out_pool: u64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_pool_create";
+
+    @target(os: "linux", os: "macos")
+    pub fn pool_acquire(
+        pool: u64,
+        mut out_conn: u64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_pool_acquire";
+
+    @target(os: "linux", os: "macos")
+    pub fn pool_open_count(
+        pool: u64,
+        mut out_count: u32,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_pool_open_count";
+
+    @target(os: "linux", os: "macos")
+    pub fn pool_busy_count(
+        pool: u64,
+        mut out_count: u32,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_pool_busy_count";
+
+    @target(os: "linux", os: "macos")
+    pub fn pool_close(pool: u64) = "blood_ora_pool_close";
+
+    @target(os: "linux", os: "macos")
     pub fn conn_create(
         ctx: u64,
         user: [u8],
@@ -43,6 +94,29 @@ pub shareable extern service OracleSys {
         mut err_buf: [u8],
         mut out_err_len: u64,
     ) -> i32 = "blood_ora_conn_rollback";
+
+    @target(os: "linux", os: "macos")
+    pub fn conn_set_call_timeout(
+        conn: u64,
+        timeout_ms: u32,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_conn_set_call_timeout";
+
+    @target(os: "linux", os: "macos")
+    pub fn conn_set_stmt_cache_size(
+        conn: u64,
+        cache_size: u32,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_conn_set_stmt_cache_size";
+
+    @target(os: "linux", os: "macos")
+    pub fn conn_break_execution(
+        conn: u64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_conn_break_execution";
 
     @target(os: "linux", os: "macos")
     pub fn conn_close(conn: u64) = "blood_ora_conn_close";
@@ -99,6 +173,16 @@ pub shareable extern service OracleSys {
         mut err_buf: [u8],
         mut out_err_len: u64,
     ) -> i32 = "blood_ora_stmt_execute";
+
+    @target(os: "linux", os: "macos")
+    pub fn stmt_execute_mode(
+        stmt: u64,
+        mode_flags: u32,
+        mut out_num_cols: u32,
+        mut out_rows_affected: u64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_stmt_execute_mode";
 
     @target(os: "linux", os: "macos")
     pub fn stmt_fetch(
