@@ -272,3 +272,170 @@ pub fn run_bench(cfg: Config) -> u8 needs { OracleSys, std.sys.Stdio } fails { O
     )
     0u8
 }
+
+priv fn drop_bench_ext_table(conn: Conn, name: str) needs { OracleSys } {
+    try {
+        let _ = conn.exec_dml("DROP TABLE $name PURGE")?
+    } catch {
+        _ => (),
+    }
+}
+
+pub fn run_bench_ext(cfg: Config) -> u8 needs { OracleSys, std.sys.Stdio } fails { OracleError } {
+    let t_total_start = now_ns()
+    let ctx = Context.create(cfg.client_lib_dir)?
+    defer ctx.close()
+
+    let pcfg = PoolConfig.from_config(cfg)
+    let pool = ctx.create_pool(pcfg)?
+    defer pool.close()
+
+    let tbl = "bench_ext_tmp_blood"
+    {
+        let c = pool.acquire()?
+        defer c.close()
+        drop_bench_ext_table(c, tbl)
+        let _ = c.exec_dml("CREATE TABLE $tbl (id NUMBER PRIMARY KEY, label VARCHAR2(64), body CLOB)")?
+    }
+
+    let pool_select_ms = 0.0
+    let acc: i64 = 0i64
+    let merge_ms = 0.0
+    let clob_ms = 0.0
+    let clob_bytes: u64 = 0u64
+    let coll_ms = 0.0
+    let coll_sum: i64 = 0i64
+    let plsql_ret_ms = 0.0
+    let ret_sum: i64 = 0i64
+
+    // 1. Pooled acquire + parameterized SELECT (100 iterations)
+    let t1 = now_ns()
+    for i in 1i64..101i64 {
+        let c = pool.acquire()?
+        defer c.close()
+        let s = c.prepare("SELECT :1 + 10 FROM DUAL")?
+        defer s.close()
+        s.bind_i64(1u32, i)?
+        let _ = s.execute()?
+        if s.fetch()? {
+            acc = acc + (s.get_i64(1u32)? ?? 0i64)
+        }
+    }
+    pool_select_ms = ms_since(t1, now_ns())
+
+    // 2. MERGE INTO batch upsert (500 rows)
+    let m_ids: Vec<i64> = Vec.with_capacity(500u64)
+    let m_lbls: Vec<str> = Vec.with_capacity(500u64)
+    for i in 1u64..501u64 {
+        m_ids.push(i.to_i64())
+        m_lbls.push("item-$i".clone())
+    }
+    let t2 = now_ns()
+    {
+        let c = pool.acquire()?
+        defer c.close()
+        let ms = c.prepare("MERGE INTO $tbl t USING (SELECT :1 AS id, :2 AS label FROM DUAL) s ON (t.id = s.id) WHEN MATCHED THEN UPDATE SET t.label = s.label WHEN NOT MATCHED THEN INSERT (id, label) VALUES (s.id, s.label)")?
+        defer ms.close()
+        ms.bind_i64_array(1u32, m_ids)?
+        ms.bind_str_array(2u32, m_lbls)?
+        let _ = ms.execute_many(500u32)?
+        c.commit()?
+    }
+    merge_ms = ms_since(t2, now_ns())
+
+    // 3. 32 KB CLOB insert + fetch (20 iterations)
+    let chunk = "0123456789ABCDEF0123456789abcdef" // 32 bytes
+    let payload = ""
+    for _ in 0u64..1024u64 {
+        payload.push(chunk)
+    }
+    let t3 = now_ns()
+    {
+        let c = pool.acquire()?
+        defer c.close()
+        let ins = c.prepare("INSERT INTO $tbl (id, label, body) VALUES (:1, :2, :3)")?
+        defer ins.close()
+        let sel = c.prepare("SELECT body FROM $tbl WHERE id = :1")?
+        defer sel.close()
+        for i in 1001i64..1021i64 {
+            ins.bind_i64(1u32, i)?
+            ins.bind_str(2u32, "clob-$i")?
+            ins.bind_clob(3u32, payload)?
+            let _ = ins.execute()?
+            sel.bind_i64(1u32, i)?
+            let _ = sel.execute()?
+            if sel.fetch()? {
+                let txt = sel.get_str(1u32)? ?? ""
+                clob_bytes = clob_bytes + txt.len()
+            }
+        }
+        c.commit()?
+    }
+    clob_ms = ms_since(t3, now_ns())
+
+    // 4. SYS.ODCINUMBERLIST (1,200 items, 10 iterations)
+    let nums: Vec<i64> = Vec.with_capacity(1200u64)
+    for i in 1u64..1201u64 {
+        nums.push(i.to_i64())
+    }
+    let t4 = now_ns()
+    {
+        let c = pool.acquire()?
+        defer c.close()
+        let cq = c.prepare("SELECT COUNT(*), SUM(COLUMN_VALUE) FROM TABLE(:1)")?
+        defer cq.close()
+        for _ in 0u64..10u64 {
+            cq.bind_i64_collection(1u32, "SYS.ODCINUMBERLIST", nums)?
+            let _ = cq.execute()?
+            if cq.fetch()? {
+                let cnt = cq.get_i64(1u32)? ?? 0i64
+                let sm = cq.get_i64(2u32)? ?? 0i64
+                coll_sum = coll_sum + cnt + sm
+            }
+        }
+    }
+    coll_ms = ms_since(t4, now_ns())
+
+    // 5. PL/SQL OUT param + INSERT ... RETURNING INTO (50 iterations)
+    let t5 = now_ns()
+    {
+        let c = pool.acquire()?
+        defer c.close()
+        let out_v = c.new_var_i64()?
+        defer out_v.close()
+        let ret_id = c.new_var_i64()?
+        defer ret_id.close()
+        let pl = c.prepare("BEGIN :out_v := :a + :b; END;")?
+        defer pl.close()
+        let ins_r = c.prepare("INSERT INTO $tbl (id, label) VALUES (:id, :lbl) RETURNING id INTO :rid")?
+        defer ins_r.close()
+        for i in 2001i64..2051i64 {
+            pl.bind_var_by_name(":out_v", out_v)?
+            pl.bind_i64_by_name(":a", i)?
+            pl.bind_i64_by_name(":b", 7i64)?
+            let _ = pl.execute()?
+            ret_sum = ret_sum + (out_v.get_i64()? ?? 0i64)
+
+            ins_r.bind_i64_by_name(":id", i)?
+            ins_r.bind_str_by_name(":lbl", "ret-$i")?
+            ins_r.bind_var_by_name(":rid", ret_id)?
+            let _ = ins_r.execute()?
+            ret_sum = ret_sum + (ret_id.get_i64()? ?? 0i64)
+        }
+        c.commit()?
+    }
+    plsql_ret_ms = ms_since(t5, now_ns())
+
+    // Cleanup
+    {
+        let c = pool.acquire()?
+        defer c.close()
+        drop_bench_ext_table(c, tbl)
+    }
+
+    let total_ms = ms_since(t_total_start, now_ns())
+    println(
+        "BENCH_EXT_JSON:{\"driver\":\"oracle-client-blood\",\"pool_select_ms\":$pool_select_ms,\"merge_ms\":$merge_ms,\"clob_ms\":$clob_ms,\"clob_bytes\":$clob_bytes,\"coll_ms\":$coll_ms,\"plsql_ret_ms\":$plsql_ret_ms,\"total_ms\":$total_ms,\"check_acc\":$acc,\"check_coll\":$coll_sum,\"check_ret\":$ret_sum}",
+    )
+    0u8
+}

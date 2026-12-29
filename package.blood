@@ -1,6 +1,6 @@
 Package {
     name: "oracle_client"
-    version: "0.4.0"
+    version: "0.5.0"
     entry: "oracle_client.main"
     ffi: Ffi {
         symbols: ["blood_ora_*"]

@@ -354,8 +354,32 @@ pub fn run_live_tests(cfg: Config) -> u8 needs { OracleSys, std.sys.Stdio } fail
         c1.commit()?
         log_live("[live] execute_many_ext (batch_errors + rowcounts): ok")
         log_live("[live] phase 3 PASSED")
+
+        // Phase 4 tests (v0.5.0): OracleObserver + SqlDb adapter
+        log_live("[live] starting phase 4 tests (v0.5.0)")
+        provide { OracleObserver.Noop } {
+            let s_obs = c1.prepare("SELECT COUNT(*) FROM $tbl3")?
+            defer s_obs.close()
+            let _ = s_obs.execute_observed("SELECT COUNT(*) FROM $tbl3")?
+            assert s_obs.fetch()?
+            assert (s_obs.get_i64(1u32)? ?? 0i64) == 5i64
+        }
+        log_live("[live] OracleObserver.Noop + execute_observed: ok")
     }
 
-    log_live("[live] phase 1 PASSED")
+    // Test SqlDb.OraclePool layer
+    provide { SqlDb.OraclePool(pool) } {
+        let params: Vec<SqlValue> = [.Int(20i64), .Int(22i64)]
+        let maybe_row = SqlDb.query_one("SELECT :1 + :2 AS total FROM DUAL", params)?
+        if maybe_row is .Some(row) {
+            assert (row.get_str(0u64) ?? "") == "42"
+        } else {
+            assert false
+        }
+    }
+    log_live("[live] SqlDb.OraclePool layer: ok")
+    log_live("[live] phase 4 PASSED")
+
+    log_live("[live] ALL PHASES PASSED")
     0u8
 }

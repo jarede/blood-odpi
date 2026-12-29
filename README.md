@@ -41,32 +41,45 @@ blood build -o build/oracle_client
 
 It connects, pings, runs `SELECT 1 FROM DUAL`, reads `v$version`, and executes a parameterized bind query (`SELECT :1 + :2 AS total, :3 AS greeting FROM DUAL`).
 
+## Features
+
+- **Connection pooling:** ODPI-C session pool (`PoolConfig`, `PoolGetMode`: `Wait`, `NoWait`, `ForceGet`, `TimedWait`, `open_count`, `busy_count`).
+- **Structured errors:** `OracleError` exposes numeric `ora_code` and `is_recoverable` with helpers (`is_unique_violation`, `is_resource_busy`, `is_table_or_view_not_found`, `is_call_timeout`, `is_connection_lost`).
+- **Resilience & transactions:** `set_call_timeout(ms)`, `set_stmt_cache_size(n)`, `break_execution()`, `execute_autocommit()`, `exec_dml()`, and `Tx` rollback guard helper.
+- **Full Oracle types & dynamic buffers:** Dynamic-resizing `get_str` / `get_bytes` (no 16 KB truncation), direct `CLOB` / `NCLOB` / `BLOB` read & bind, `OracleTimestamp` (`DATE` / `TIMESTAMP` / `TIMESTAMP WITH TIME ZONE` + `to_iso8601`), exact `NUMBER` via `define_as_str`, `last_rowid()`, and `col_info()`.
+- **Named binds & array DML:** Positional (`:1`) and named (`:name` or `name`) binds; bulk array binds (`bind_{i64,f64,str}_array`) + `execute_many_ext` with `batch_errors` and `array_dml_rowcounts`.
+- **PL/SQL & collections:** `Var` handles for `OUT`, `IN OUT`, `RETURNING ... INTO`, and `SYS_REFCURSOR` (`get_cursor()`); `build_call_proc_sql` / `build_call_func_sql`; Oracle object collections (`SYS.ODCINUMBERLIST`, `SYS.ODCIVARCHAR2LIST`).
+- **Effects & ergonomics:** `OracleObserver` telemetry effect (`Noop`, `StderrLog`, `Stmt.execute_observed`) and `SqlDb` adapter service with `SqlDb.OraclePool` layer.
+
 ## Benchmarks
 
-Latest run: **`v0.1.0`** · **2026-12-29** · **Blood `0.0.26 (#26b18274)`** · **ODPI-C `v26.1.0`**
+Latest run: **`v0.5.0`** · **2026-12-29** · **Blood `0.0.26 (#26b18274)`** · **ODPI-C `v26.1.0`**
 
 Tested against **Oracle Database 19c ATP** (`sa-saopaulo-1`, 1-way TLS) using **Oracle Instant Client 23.26**, identical SQL, `fetchArraySize = 1000`, and **27,000 rows processed** per run (checksum `35015000` in both drivers):
 
 | Metric | `python-oracledb 26.2.0` (thick) | `oracle-client-blood` (release) | Improvement |
 |---|---:|---:|---|
-| **Total wall time** | `6.06 s` | **`5.45 s`** | **1.11× faster** |
-| **Connect + Ping (cold)** | `916.6 ms` | **`442.3 ms`** | **2.07× faster** |
-| **Total CPU (user + sys)** | `0.99 s` | **`0.33 s`** | **3.00× less CPU** |
-| **Instructions retired** | `13.20 B` | **`3.37 B`** | **3.92× fewer** |
-| **Peak memory footprint** | `45.3 MB` | **`18.5 MB`** | **2.44× less memory** |
-| **Max RSS** | `76.6 MB` | **`39.8 MB`** | **1.92× less RSS** |
-| **Artifact size on disk** | `32 MB` (venv) | **`440 KB`** (binary) | **~74× smaller** |
+| **Total wall time** | `5.91 s` | **`5.17 s`** | **1.14× faster** |
+| **Connect + Ping (cold)** | `897.7 ms` | **`381.0 ms`** | **2.36× faster** |
+| **Total CPU (user + sys)** | `0.95 s` | **`0.30 s`** | **3.17× less CPU** |
+| **Instructions retired** | `13.14 B` | **`3.31 B`** | **3.97× fewer** |
+| **Peak memory footprint** | `45.9 MB` | **`16.7 MB`** | **2.75× less memory** |
+| **Max RSS** | `76.4 MB` | **`37.0 MB`** | **2.07× less RSS** |
+| **Artifact size on disk** | `32 MB` (venv) | **`557 KB`** (binary) | **~59× smaller** |
 
-See full methodology, per-operation latency (INSERT, CTE+JOIN SELECT, OLTP/batch UPDATE, DELETE), OS counters, and reproduction steps in [`bench/RESULTS.md`](bench/RESULTS.md).
+See full methodology, per-operation latency, the extended feature benchmark (pool acquire+SELECT, `MERGE INTO`, 32 KB `CLOB`, 1,200-item `SYS.ODCINUMBERLIST`, PL/SQL `OUT` + `RETURNING INTO`), and release history in [`bench/RESULTS.md`](bench/RESULTS.md).
 
 ## Layout
 
 - `package.blood` — Blood manifest and native C build configuration
 - `ffi.blood` — `extern service` bindings to the C shim
-- `oracle.blood` — Idiomatic Blood API (`Config`, `OracleError`, `Context`, `Conn`, `Stmt`, array binds, `execute_many`)
+- `oracle.blood` — Core Blood API (`Context`, `Pool`, `Conn`, `Tx`, `Stmt`, `Var`, `OracleError`, `OracleTimestamp`, `ColInfo`, `BatchResult`, collections, named binds)
+- `observer.blood` — `OracleObserver` telemetry service (`Noop`, `StderrLog`, `execute_observed`)
+- `sql_adapter.blood` — Generic `SqlDb` service, `SqlValue`, `Row`, and `SqlDb.OraclePool` layer
+- `live_verify.blood` — Live Oracle integration test suite (`ORACLE_TEST_LIVE=1`)
 - `main.blood` — Smoke test binary & `.env` loader
-- `bench.blood` — Blood benchmark runner (`ORACLE_BENCH=1`)
-- `bench/` — Synthetic schema (`schema.sql`), `python-oracledb` benchmark (`python_bench.py`), and full results (`RESULTS.md`)
+- `bench.blood` — Core (`ORACLE_BENCH=1`) and extended (`ORACLE_BENCH_EXT=1`) benchmark runners
+- `bench/` — Synthetic schema (`schema.sql`), `python_bench.py`, `python_bench_ext.py`, and results (`RESULTS.md`)
 - `csrc/blood_oracle.{h,c}` — Flat C11 shim wrapping ODPI-C
 - `vendor/odpi/` — Vendored ODPI-C `v26.1.0` (Apache-2.0 / UPL)
 

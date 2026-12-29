@@ -1,0 +1,160 @@
+namespace oracle_client
+
+pub enum SqlValue {
+    Null,
+    Int(i64),
+    Float(f64),
+    Text(str),
+    Bytes(Vec<u8>),
+    Timestamp(OracleTimestamp),
+}
+
+pub struct Row {
+    pub columns: Vec<str>,
+    pub values: Vec<SqlValue>,
+}
+
+pub fn Row.get(row: Row, idx: u64) -> Option<view SqlValue> {
+    row.values.get_view(idx)
+}
+
+pub fn Row.find_col(row: Row, name: str) -> Option<u64> {
+    for i in 0u64..row.columns.len() {
+        if row.columns[i] == name {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+pub fn Row.get_by_name(row: Row, name: str) -> Option<view SqlValue> {
+    match row.find_col(name) {
+        .Some(idx) => row.values.get_view(idx),
+        .None => .None,
+    }
+}
+
+pub fn Row.get_i64(row: Row, idx: u64) -> Option<i64> {
+    if idx >= row.values.len() {
+        return .None
+    }
+    match row.values[idx] {
+        .Int(v) => .Some(v),
+        .Float(v) => .Some(v.to_i64()),
+        _ => .None,
+    }
+}
+
+pub fn Row.get_str(row: Row, idx: u64) -> Option<str> {
+    if idx >= row.values.len() {
+        return .None
+    }
+    match row.values[idx] {
+        .Text(s) => .Some(s.clone()),
+        .Int(v) => .Some("$v"),
+        .Float(v) => .Some("$v"),
+        .Timestamp(ts) => .Some(ts.to_iso8601()),
+        _ => .None,
+    }
+}
+
+pub service SqlDb {
+    pub fn query_all(sql: str, params: Vec<SqlValue>) -> Vec<Row> fails { OracleError };
+    pub fn query_one(sql: str, params: Vec<SqlValue>) -> Option<Row> fails { OracleError };
+    pub fn exec(sql: str, params: Vec<SqlValue>) -> u64 fails { OracleError };
+}
+
+priv fn bind_sql_params(stmt: Stmt, params: Vec<SqlValue>) needs { OracleSys } fails { OracleError } {
+    for i in 0u64..params.len() {
+        let pos = (i + 1u64).to_u32()
+        match params[i] {
+            .Null => stmt.bind_null(pos)?,
+            .Int(v) => stmt.bind_i64(pos, v)?,
+            .Float(v) => stmt.bind_f64(pos, v)?,
+            .Text(s) => stmt.bind_str(pos, s)?,
+            .Bytes(b) => stmt.bind_bytes(pos, b)?,
+            .Timestamp(ts) => stmt.bind_timestamp(pos, ts, ts.tz_hour_offset != 0i8 || ts.tz_minute_offset != 0i8)?,
+        }
+    }
+}
+
+priv fn fetch_row(stmt: Stmt, cols: Vec<str>) -> Row needs { OracleSys } fails { OracleError } {
+    let vals: Vec<SqlValue> = Vec.with_capacity(cols.len())
+    for i in 0u64..cols.len() {
+        let pos = (i + 1u64).to_u32()
+        match stmt.get_str(pos)? {
+            .None => vals.push(.Null),
+            .Some(s) => vals.push(.Text(s)),
+        }
+    }
+    Row { columns: cols.clone(), values: vals }
+}
+
+pub fn pool_query_all(pool: Pool, sql: str, params: Vec<SqlValue>) -> Vec<Row> needs { OracleSys } fails { OracleError } {
+    let conn = pool.acquire()?
+    defer conn.close()
+    let stmt = conn.prepare(sql)?
+    defer stmt.close()
+    bind_sql_params(stmt, params)?
+    let res = stmt.execute()?
+    let cols: Vec<str> = Vec.with_capacity(res.num_cols.to_u64())
+    for c in 1u32..(res.num_cols + 1u32) {
+        cols.push(stmt.col_name(c)?)
+    }
+    let rows: Vec<Row> = Vec.new()
+    while stmt.fetch()? {
+        rows.push(fetch_row(stmt, cols)?)
+    }
+    rows
+}
+
+pub fn pool_query_one(pool: Pool, sql: str, params: Vec<SqlValue>) -> Option<Row> needs { OracleSys } fails { OracleError } {
+    let conn = pool.acquire()?
+    defer conn.close()
+    let stmt = conn.prepare(sql)?
+    defer stmt.close()
+    bind_sql_params(stmt, params)?
+    let res = stmt.execute()?
+    let cols: Vec<str> = Vec.with_capacity(res.num_cols.to_u64())
+    for c in 1u32..(res.num_cols + 1u32) {
+        cols.push(stmt.col_name(c)?)
+    }
+    if stmt.fetch()? {
+        return .Some(fetch_row(stmt, cols)?)
+    }
+    .None
+}
+
+pub fn pool_exec(pool: Pool, sql: str, params: Vec<SqlValue>) -> u64 needs { OracleSys } fails { OracleError } {
+    let conn = pool.acquire()?
+    defer conn.close()
+    let stmt = conn.prepare(sql)?
+    defer stmt.close()
+    bind_sql_params(stmt, params)?
+    let res = stmt.execute_autocommit()?
+    res.rows_affected
+}
+
+pub layer SqlDb.OraclePool(pool: Pool): SqlDb needs { OracleSys } {
+    pub fn query_all(sql: str, params: Vec<SqlValue>) -> Vec<Row> fails { OracleError } {
+        pool_query_all(pool, sql, params)?
+    }
+    pub fn query_one(sql: str, params: Vec<SqlValue>) -> Option<Row> fails { OracleError } {
+        pool_query_one(pool, sql, params)?
+    }
+    pub fn exec(sql: str, params: Vec<SqlValue>) -> u64 fails { OracleError } {
+        pool_exec(pool, sql, params)?
+    }
+}
+
+test "Row accessors" {
+    let row = Row {
+        columns: ["ID", "NAME", "MISSING"],
+        values: [.Int(42i64), .Text("oracle"), .Null],
+    }
+    assert row.find_col("NAME") == .Some(1u64)
+    assert row.find_col("NOPE") is .None
+    assert row.get_i64(0u64) == .Some(42i64)
+    assert row.get_str(1u64) == .Some("oracle")
+    assert row.get_str(2u64) is .None
+}

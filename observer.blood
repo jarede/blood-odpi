@@ -1,0 +1,58 @@
+namespace oracle_client
+
+@derive(std.Eq, std.Show)
+pub struct QueryEvent {
+    pub op: str,
+    pub sql: str,
+    pub duration_ns: u64,
+    pub rows_affected: u64,
+    pub ora_code: i32,
+}
+
+pub service OracleObserver {
+    pub fn on_event(ev: QueryEvent);
+}
+
+pub layer OracleObserver.Noop: OracleObserver {
+    pub fn on_event(_ev: QueryEvent) {}
+}
+
+pub layer OracleObserver.StderrLog: OracleObserver needs { std.sys.Stdio } {
+    pub fn on_event(ev: QueryEvent) {
+        let ms = ev.duration_ns.to_f64() / 1000000.0
+        std.sys.Stdio.eprintln(
+            "oracle op=${ev.op} dur_ms=$ms rows=${ev.rows_affected} ora_code=${ev.ora_code}",
+        )
+    }
+}
+
+pub fn Stmt.execute_observed(
+    stmt: Stmt,
+    sql: str,
+) -> ExecResult needs { OracleSys, OracleObserver } fails { OracleError } {
+    let t0 = now_ns()
+    try {
+        let res = stmt.execute()?
+        let dur = now_ns() - t0
+        OracleObserver.on_event(QueryEvent {
+            op: "execute",
+            sql: sql.clone(),
+            duration_ns: dur,
+            rows_affected: res.rows_affected,
+            ora_code: 0i32,
+        })
+        res
+    } catch {
+        err => {
+            let dur = now_ns() - t0
+            OracleObserver.on_event(QueryEvent {
+                op: "execute",
+                sql: sql.clone(),
+                duration_ns: dur,
+                rows_affected: 0u64,
+                ora_code: err.ora_code,
+            })
+            fail err
+        },
+    }
+}

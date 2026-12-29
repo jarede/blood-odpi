@@ -6,7 +6,64 @@ Apples-to-apples benchmark comparing `oracle-client-blood` (release build, ODPI-
 
 | Date | `oracle-client-blood` | Blood Compiler | `python-oracledb` | Total Wall Time | Total CPU | Peak Memory | Artifact Size |
 |---|---|---|---|---:|---:|---:|---:|
+| **2026-12-29** | [`v0.5.0`](#v050--2026-12-29) | `0.0.26 (#26b18274)` | `26.2.0` (thick) | `5.17 s` (vs `5.91 s`) | `0.30 s` (vs `0.95 s`) | `16.7 MB` (vs `45.9 MB`) | `557 KB` (vs `32 MB`) |
 | **2026-12-29** | [`v0.1.0`](#v010--2026-12-29) | `0.0.26 (#26b18274)` | `26.2.0` (thick) | `5.45 s` (vs `6.06 s`) | `0.33 s` (vs `0.99 s`) | `18.5 MB` (vs `45.3 MB`) | `440 KB` (vs `32 MB`) |
+
+---
+
+## v0.5.0 — 2026-12-29
+
+### Environment
+
+- **Date:** `2026-12-29`
+- **`oracle-client-blood` version:** `v0.5.0` (ODPI-C `v26.1.0`)
+- **Blood compiler version:** `blood 0.0.26 (#26b18274, store vintage #33f2e756)`
+- **Database:** Oracle Database 19c Enterprise Edition (`19.33.0.1.0`) — Autonomous Transaction Processing (Always Free), `sa-saopaulo-1` (1-way TLS)
+- **Client Library:** Oracle Instant Client `23.26` (`arm64`)
+- **Binary size:** `570,154 bytes` (`557 KB`, release build with full pooling, LOB, timestamp, PL/SQL, collection, observer, and `SqlDb` features) vs `32 MB` Python venv (`oracledb` alone `18 MB`)
+- **Protocol:** 1 warm-up run + 1 measured run per driver, wrapped in `/usr/bin/time -l`
+
+### Core Workload (`checksum = 35015000` in both drivers)
+
+| KPI | `python-oracledb` (thick) | `oracle-client-blood` (release) | Comparison |
+|---|---:|---:|---|
+| **Total wall time** | `5.91 s` (`5,790.3 ms` internal) | **`5.17 s`** (`5,139.3 ms` internal) | **1.14× faster** |
+| **Connect + Ping (cold start)** | `897.7 ms` | **`381.0 ms`** | **2.36× faster** |
+| **Bulk INSERT (5,000 rows)** | **`196.3 ms`** | `207.7 ms` | ~tie |
+| **SELECT CTE+JOIN (15,000 rows)** | `918.1 ms` (p50 `173.9` / p95 `198.8 ms`) | **`785.0 ms`** (p50 `153.1` / p95 `159.1 ms`) | **1.17× faster** |
+| **UPDATE single (100× OLTP)** | `3,429.5 ms` (p50 `33.6` / p95 `58.9 ms`) | `3,440.3 ms` (p50 `33.7` / p95 `61.0 ms`) | tie (RTT-bound) |
+| **UPDATE batch (1,900 rows)** | `115.1 ms` | **`111.6 ms`** | **1.03× faster** |
+| **DELETE (5,000 rows)** | `183.6 ms` | **`157.5 ms`** | **1.17× faster** |
+| **Total CPU (user + sys)** | `0.95 s` (`0.88` + `0.07`) | **`0.30 s`** (`0.25` + `0.05`) | **3.17× less CPU** |
+| **Instructions retired** | `13.14 B` | **`3.31 B`** | **3.97× fewer** |
+| **CPU cycles elapsed** | `3.08 B` | **`0.82 B`** | **3.75× fewer** |
+| **Peak memory footprint** | `45.9 MB` (`48,136,816 B`) | **`16.7 MB`** (`17,482,496 B`) | **2.75× smaller** |
+| **Max RSS** | `76.4 MB` (`80,150,528 B`) | **`37.0 MB`** (`38,797,312 B`) | **2.07× smaller** |
+
+### Extended Feature Benchmark (`ORACLE_BENCH_EXT=1` vs `bench/python_bench_ext.py`)
+
+Integrity checks matched identically in both drivers (`clob_bytes = 655360`, `check_acc = 6050`, `check_coll = 7218000`, `check_ret = 202900`).
+
+| KPI | `python-oracledb` (thick) | `oracle-client-blood` (release) | Comparison |
+|---|---:|---:|---|
+| **Total wall time** | **`8.89 s`** (`8,189.7 ms` internal) | `10.61 s` (`10,563.2 ms` internal) | Python 1.19× faster |
+| **Pool acquire + SELECT (100×)** | `2,203.0 ms` | **`2,117.6 ms`** | **1.04× faster** |
+| **`MERGE INTO` batch (500 rows)** | **`91.9 ms`** | `108.7 ms` | ~tie |
+| **32 KB `CLOB` insert + fetch (20×)** | **`2,309.2 ms`** | `4,573.6 ms` | Python 1.98× faster |
+| **`SYS.ODCINUMBERLIST` (1,200×, 10×)** | **`557.1 ms`** | `856.2 ms` | Python 1.54× faster |
+| **PL/SQL `OUT` + `RETURNING INTO` (50×)** | `2,563.0 ms` | **`2,338.2 ms`** | **1.10× faster** |
+| **Total CPU (user + sys)** | `0.93 s` (`0.82` + `0.11`) | **`0.43 s`** (`0.30` + `0.13`) | **2.16× less CPU** |
+| **Instructions retired** | `12.67 B` | **`3.14 B`** | **4.03× fewer** |
+| **CPU cycles elapsed** | `3.08 B` | **`0.89 B`** | **3.46× fewer** |
+| **Peak memory footprint** | `38.7 MB` (`40,632,968 B`) | **`14.7 MB`** (`15,385,320 B`) | **2.64× smaller** |
+| **Max RSS** | `67.4 MB` (`70,647,808 B`) | **`35.3 MB`** (`37,027,840 B`) | **1.91× smaller** |
+
+**Analysis:**
+- On the extended benchmark, `oracle-client-blood` still uses **2.16× less CPU**, **4.03× fewer instructions**, and **2.64× less peak memory**, and beats `python-oracledb` on pooled acquire+SELECT (**1.04×**) and PL/SQL `OUT` + `RETURNING INTO` (**1.10×**).
+- The two operations where wall time trails are round-trip bound by current shim design:
+  - **32 KB `CLOB`:** `bind_clob` creates a temp LOB via `dpiConn_newTempLob` + `dpiLob_setFromBytes`, and `get_str` reads it via `dpiLob_getSize` + `dpiLob_getBufferSize` + `dpiLob_readBytes` (extra RTTs compared to inline `LONG_VARCHAR`/`VARCHAR` bind/define).
+  - **`SYS.ODCINUMBERLIST`:** `bind_i64_collection` calls `dpiConn_getObjectType` on every bind (whereas the Python benchmark caches `num_type` outside the loop).
+- Both are straightforward future optimizations (inline LOB bind/define and per-connection `dpiObjectType` cache).
 
 ---
 
