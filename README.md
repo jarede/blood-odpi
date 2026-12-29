@@ -39,13 +39,13 @@ blood build inventory_service.main -o build/inventory_service
 
 ### Using as a Dependency
 
-Add `blood-odpi` from a Git tag (with `allow_ffi: true`):
+Add `blood-odpi` from a Git tag (with `--name blood_odpi`, `--caps=Stdio`, and `--allow-ffi`):
 
 ```sh
-blood pkg add github:jarede/blood-odpi@v0.8.0 --allow-ffi
+blood pkg add --name blood_odpi --caps=Stdio --allow-ffi github:jarede/blood-odpi@v0.8.1
 ```
 
-The root package (`blood_odpi`, `src: "src"`) exposes no `main` function and requires no host capabilities beyond `allow_ffi`.
+`--name blood_odpi` is required because Blood cannot infer an underscore package name from the hyphenated `blood-odpi` repository URL. `--caps=Stdio` (`caps: [.Stdio]` in the consumer's `Dep`) is required because `blood_odpi.OracleObserver.StderrLog` logs to stderr via `std.sys.Stdio`. The root package (`blood_odpi`, `src: "src"`) exposes no `main` function and requires no host capabilities beyond `allow_ffi` and `.Stdio`.
 
 3. Run the smoke test against your Oracle database:
 
@@ -100,7 +100,7 @@ See full methodology, per-operation latency, the extended feature benchmark (poo
 ## Layout
 
 - `package.blood` — Blood manifest and native C build configuration
-- `src/ffi.blood`, `src/oracle.blood`, `src/observer.blood`, `src/sql_adapter.blood` — Library package (`blood_odpi`, `src: "src"`, zero `main` or host caps)
+- `src/ffi.blood`, `src/oracle.blood`, `src/observer.blood`, `src/sql_adapter.blood` — Library package (`blood_odpi`, `src: "src"`, no `main`; requires `allow_ffi` and `.Stdio`)
 - `runner/` — Workspace member (`blood_odpi_runner`) with smoke test (`main.blood`), live suite (`live_verify.blood`), and benchmarks (`bench.blood`)
 - `examples/inventory_service/` — Standalone example app demonstrating pooling, `MERGE INTO`, `SYS.ODCINUMBERLIST`, `CLOB`/`TIMESTAMP`/`INTERVAL DAY TO SECOND`, PL/SQL `OUT`/`SYS_REFCURSOR`, `fetch_chunk` streaming, `OracleObserver.StderrLog`, and `SqlDb.OraclePool`
 - `workspace.blood` — Workspace root grouping `.`, `runner`, and `examples/inventory_service`

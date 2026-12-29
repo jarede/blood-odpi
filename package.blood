@@ -1,6 +1,6 @@
 Package {
     name: "blood_odpi"
-    version: "0.8.0"
+    version: "0.8.1"
     src: "src"
     ffi: Ffi {
         symbols: ["blood_ora_*"]
