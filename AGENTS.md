@@ -55,6 +55,14 @@ ORACLE_BENCH=1 ./build/oracle_client
   - Append a row to the **Release History** table in `bench/RESULTS.md`.
 - Publish results in English.
 
+## Upstream Blood Feedback (`anomalyco/blood`)
+
+When you encounter a compiler/stdlib/toolchain bug, misleading diagnostic, or ergonomic gap in Blood while working on this project:
+
+1. Search existing issues in `anomalyco/blood` first (`gh issue list -R anomalyco/blood --state all --search "..."`) to avoid duplicates.
+2. Present a short English draft (title, Blood version, minimal reproduction, expected vs. actual behavior, and impact) for review before opening an issue.
+3. When opening an issue on `anomalyco/blood`, always reference this repository (`https://github.com/jarede/oracle-client-blood`) as real-world context.
+
 ## Secrets & Hygiene
 
 - Never commit `.env`, `.env.*` (except `.env.example`), `wallet/`, `build/`, `bench/.venv/`, or `bench/results/`.
