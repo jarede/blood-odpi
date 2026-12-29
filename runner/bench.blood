@@ -1,4 +1,4 @@
-namespace blood_odpi
+namespace blood_odpi_runner
 
 priv const BENCH_ITEMS: u64 = 2000u64
 priv const BENCH_EVENTS: u64 = 3000u64
@@ -64,7 +64,7 @@ priv fn category_for(i: u64) -> str {
     }
 }
 
-priv fn run_cleanup(conn: Conn) needs { OracleSys } fails { OracleError } {
+priv fn run_cleanup(conn: blood_odpi.Conn) needs { blood_odpi.OracleSys } fails { blood_odpi.OracleError } {
     let d1 = conn.prepare("DELETE FROM bench_metric_events WHERE item_id BETWEEN :1 AND :2")?
     defer d1.close()
     d1.bind_i64(1u32, 1i64)?
@@ -78,17 +78,17 @@ priv fn run_cleanup(conn: Conn) needs { OracleSys } fails { OracleError } {
     conn.commit()?
 }
 
-pub fn run_bench(cfg: Config) -> u8 needs { OracleSys, std.sys.Stdio } fails { OracleError } {
-    let t_total_start = now_ns()
+pub fn run_bench(cfg: blood_odpi.Config) -> u8 needs { blood_odpi.OracleSys, std.sys.Stdio } fails { blood_odpi.OracleError } {
+    let t_total_start = blood_odpi.now_ns()
 
     // Connect + Ping
-    let t_conn_start = now_ns()
-    let ctx = Context.create(cfg.client_lib_dir)?
+    let t_conn_start = blood_odpi.now_ns()
+    let ctx = blood_odpi.Context.create(cfg.client_lib_dir)?
     defer ctx.close()
     let conn = ctx.connect(cfg)?
     defer conn.close()
     conn.ping()?
-    let connect_ms = ms_since(t_conn_start, now_ns())
+    let connect_ms = ms_since(t_conn_start, blood_odpi.now_ns())
 
     // Pre-cleanup (not included in workload timings)
     run_cleanup(conn)?
@@ -131,7 +131,7 @@ pub fn run_bench(cfg: Config) -> u8 needs { OracleSys, std.sys.Stdio } fails { O
         evt_payloads.push("event-payload-${i}-region-${region_for(item_id)}".clone())
     }
 
-    let t_ins_start = now_ns()
+    let t_ins_start = blood_odpi.now_ns()
     let ins_cat = conn.prepare(
         "INSERT INTO bench_catalog_items (id, region_code, sku_code, category_name, unit_price, status, batch_tag, notes) VALUES (:1, :2, :3, :4, :5, :6, :7, :8)",
     )?
@@ -158,16 +158,16 @@ pub fn run_bench(cfg: Config) -> u8 needs { OracleSys, std.sys.Stdio } fails { O
     ins_evt.bind_str_array(6u32, evt_payloads)?
     let inserted_evt = ins_evt.execute_many(BENCH_EVENTS.to_u32())?
     conn.commit()?
-    let insert_ms = ms_since(t_ins_start, now_ns())
+    let insert_ms = ms_since(t_ins_start, blood_odpi.now_ns())
 
     // Workload 2: Heavy CTE + JOIN + Aggregation SELECT (5 iterations x 3,000 rows)
     let select_sql = "WITH item_stats AS (SELECT item_id, COUNT(*) AS evt_cnt, AVG(metric_value) AS avg_val, MAX(metric_value) AS max_val FROM bench_metric_events WHERE state = :1 GROUP BY item_id) SELECT c.id, c.region_code, c.sku_code, c.category_name, c.unit_price, c.status, e.id AS evt_id, e.node_id, e.metric_value, e.payload, s.evt_cnt, s.avg_val, s.max_val FROM bench_catalog_items c JOIN bench_metric_events e ON e.item_id = c.id JOIN item_stats s ON s.item_id = c.id WHERE c.batch_tag = :2 AND c.status = :3 ORDER BY c.region_code, c.id, e.id"
     let select_durs: Vec<f64> = Vec.with_capacity(BENCH_SELECT_ITERS)
     let select_rows: u64 = 0u64
     let checksum: i64 = 0i64
-    let t_sel_start = now_ns()
+    let t_sel_start = blood_odpi.now_ns()
     for _ in 0u64..BENCH_SELECT_ITERS {
-        let t_it = now_ns()
+        let t_it = blood_odpi.now_ns()
         let sel = conn.prepare(select_sql)?
         defer sel.close()
         sel.set_fetch_array_size(BENCH_FETCH_ARRAY_SIZE)?
@@ -192,9 +192,9 @@ pub fn run_bench(cfg: Config) -> u8 needs { OracleSys, std.sys.Stdio } fails { O
             checksum = checksum + cid + eid
             select_rows = select_rows + 1u64
         }
-        select_durs.push(ms_since(t_it, now_ns()))
+        select_durs.push(ms_since(t_it, blood_odpi.now_ns()))
     }
-    let select_total_ms = ms_since(t_sel_start, now_ns())
+    let select_total_ms = ms_since(t_sel_start, blood_odpi.now_ns())
     sort_f64(mut select_durs)
     let select_p50_ms = percentile_sorted(select_durs, 0.50)
     let select_p95_ms = percentile_sorted(select_durs, 0.95)
@@ -202,22 +202,22 @@ pub fn run_bench(cfg: Config) -> u8 needs { OracleSys, std.sys.Stdio } fails { O
     // Workload 3: 100 conditional single-row UPDATEs + 1 batch UPDATE of 1,900 rows
     let upd_single_durs: Vec<f64> = Vec.with_capacity(BENCH_SINGLE_UPDATES)
     let updated_single: u64 = 0u64
-    let t_upd_single_start = now_ns()
+    let t_upd_single_start = blood_odpi.now_ns()
     let upd_one = conn.prepare(
         "UPDATE bench_catalog_items SET status = :1, updated_at = SYSTIMESTAMP, notes = :2 WHERE id = :3 AND status = :4",
     )?
     defer upd_one.close()
     for i in 1u64..(BENCH_SINGLE_UPDATES + 1u64) {
-        let t_it = now_ns()
+        let t_it = blood_odpi.now_ns()
         upd_one.bind_i64(1u32, 2i64)?
         upd_one.bind_str(2u32, "updated single ${i}")?
         upd_one.bind_i64(3u32, i.to_i64())?
         upd_one.bind_i64(4u32, 1i64)?
         let res = upd_one.execute()?
         updated_single = updated_single + res.rows_affected
-        upd_single_durs.push(ms_since(t_it, now_ns()))
+        upd_single_durs.push(ms_since(t_it, blood_odpi.now_ns()))
     }
-    let upd_single_total_ms = ms_since(t_upd_single_start, now_ns())
+    let upd_single_total_ms = ms_since(t_upd_single_start, blood_odpi.now_ns())
     sort_f64(mut upd_single_durs)
     let upd_single_p50_ms = percentile_sorted(upd_single_durs, 0.50)
     let upd_single_p95_ms = percentile_sorted(upd_single_durs, 0.95)
@@ -234,7 +234,7 @@ pub fn run_bench(cfg: Config) -> u8 needs { OracleSys, std.sys.Stdio } fails { O
         b_expected.push(1i64)
     }
 
-    let t_upd_batch_start = now_ns()
+    let t_upd_batch_start = blood_odpi.now_ns()
     let upd_batch = conn.prepare(
         "UPDATE bench_catalog_items SET status = :1, updated_at = SYSTIMESTAMP, notes = :2 WHERE id = :3 AND status = :4",
     )?
@@ -245,10 +245,10 @@ pub fn run_bench(cfg: Config) -> u8 needs { OracleSys, std.sys.Stdio } fails { O
     upd_batch.bind_i64_array(4u32, b_expected)?
     let updated_batch = upd_batch.execute_many(batch_count.to_u32())?
     conn.commit()?
-    let upd_batch_ms = ms_since(t_upd_batch_start, now_ns())
+    let upd_batch_ms = ms_since(t_upd_batch_start, blood_odpi.now_ns())
 
     // Workload 4: DELETE cleanup (all 5,000 rows)
-    let t_del_start = now_ns()
+    let t_del_start = blood_odpi.now_ns()
     let del_evt = conn.prepare("DELETE FROM bench_metric_events WHERE item_id BETWEEN :1 AND :2")?
     defer del_evt.close()
     del_evt.bind_i64(1u32, 1i64)?
@@ -260,9 +260,9 @@ pub fn run_bench(cfg: Config) -> u8 needs { OracleSys, std.sys.Stdio } fails { O
     del_cat.bind_str(1u32, "BENCH_RUN")?
     let r_del_cat = del_cat.execute()?
     conn.commit()?
-    let delete_ms = ms_since(t_del_start, now_ns())
+    let delete_ms = ms_since(t_del_start, blood_odpi.now_ns())
 
-    let total_ms = ms_since(t_total_start, now_ns())
+    let total_ms = ms_since(t_total_start, blood_odpi.now_ns())
     let inserted_total = inserted_cat + inserted_evt
     let updated_total = updated_single + updated_batch
     let deleted_total = r_del_evt.rows_affected + r_del_cat.rows_affected
@@ -273,7 +273,7 @@ pub fn run_bench(cfg: Config) -> u8 needs { OracleSys, std.sys.Stdio } fails { O
     0u8
 }
 
-priv fn drop_bench_ext_table(conn: Conn, name: str) needs { OracleSys } {
+priv fn drop_bench_ext_table(conn: blood_odpi.Conn, name: str) needs { blood_odpi.OracleSys } {
     try {
         let _ = conn.exec_dml("DROP TABLE $name PURGE")?
     } catch {
@@ -281,12 +281,12 @@ priv fn drop_bench_ext_table(conn: Conn, name: str) needs { OracleSys } {
     }
 }
 
-pub fn run_bench_ext(cfg: Config) -> u8 needs { OracleSys, std.sys.Stdio } fails { OracleError } {
-    let t_total_start = now_ns()
-    let ctx = Context.create(cfg.client_lib_dir)?
+pub fn run_bench_ext(cfg: blood_odpi.Config) -> u8 needs { blood_odpi.OracleSys, std.sys.Stdio } fails { blood_odpi.OracleError } {
+    let t_total_start = blood_odpi.now_ns()
+    let ctx = blood_odpi.Context.create(cfg.client_lib_dir)?
     defer ctx.close()
 
-    let pcfg = PoolConfig.from_config(cfg)
+    let pcfg = blood_odpi.PoolConfig.from_config(cfg)
     let pool = ctx.create_pool(pcfg)?
     defer pool.close()
 
@@ -309,7 +309,7 @@ pub fn run_bench_ext(cfg: Config) -> u8 needs { OracleSys, std.sys.Stdio } fails
     let ret_sum: i64 = 0i64
 
     // 1. Pooled acquire + parameterized SELECT (100 iterations)
-    let t1 = now_ns()
+    let t1 = blood_odpi.now_ns()
     for i in 1i64..101i64 {
         let c = pool.acquire()?
         defer c.close()
@@ -321,7 +321,7 @@ pub fn run_bench_ext(cfg: Config) -> u8 needs { OracleSys, std.sys.Stdio } fails
             acc = acc + (s.get_i64(1u32)? ?? 0i64)
         }
     }
-    pool_select_ms = ms_since(t1, now_ns())
+    pool_select_ms = ms_since(t1, blood_odpi.now_ns())
 
     // 2. MERGE INTO batch upsert (500 rows)
     let m_ids: Vec<i64> = Vec.with_capacity(500u64)
@@ -330,7 +330,7 @@ pub fn run_bench_ext(cfg: Config) -> u8 needs { OracleSys, std.sys.Stdio } fails
         m_ids.push(i.to_i64())
         m_lbls.push("item-$i".clone())
     }
-    let t2 = now_ns()
+    let t2 = blood_odpi.now_ns()
     {
         let c = pool.acquire()?
         defer c.close()
@@ -341,7 +341,7 @@ pub fn run_bench_ext(cfg: Config) -> u8 needs { OracleSys, std.sys.Stdio } fails
         let _ = ms.execute_many(500u32)?
         c.commit()?
     }
-    merge_ms = ms_since(t2, now_ns())
+    merge_ms = ms_since(t2, blood_odpi.now_ns())
 
     // 3. 32 KB CLOB insert + fetch (20 iterations)
     let chunk = "0123456789ABCDEF0123456789abcdef" // 32 bytes
@@ -349,7 +349,7 @@ pub fn run_bench_ext(cfg: Config) -> u8 needs { OracleSys, std.sys.Stdio } fails
     for _ in 0u64..1024u64 {
         payload.push(chunk)
     }
-    let t3 = now_ns()
+    let t3 = blood_odpi.now_ns()
     {
         let c = pool.acquire()?
         defer c.close()
@@ -371,14 +371,14 @@ pub fn run_bench_ext(cfg: Config) -> u8 needs { OracleSys, std.sys.Stdio } fails
         }
         c.commit()?
     }
-    clob_ms = ms_since(t3, now_ns())
+    clob_ms = ms_since(t3, blood_odpi.now_ns())
 
     // 4. SYS.ODCINUMBERLIST (1,200 items, 10 iterations)
     let nums: Vec<i64> = Vec.with_capacity(1200u64)
     for i in 1u64..1201u64 {
         nums.push(i.to_i64())
     }
-    let t4 = now_ns()
+    let t4 = blood_odpi.now_ns()
     {
         let c = pool.acquire()?
         defer c.close()
@@ -394,10 +394,10 @@ pub fn run_bench_ext(cfg: Config) -> u8 needs { OracleSys, std.sys.Stdio } fails
             }
         }
     }
-    coll_ms = ms_since(t4, now_ns())
+    coll_ms = ms_since(t4, blood_odpi.now_ns())
 
     // 5. PL/SQL OUT param + INSERT ... RETURNING INTO (50 iterations)
-    let t5 = now_ns()
+    let t5 = blood_odpi.now_ns()
     {
         let c = pool.acquire()?
         defer c.close()
@@ -424,7 +424,7 @@ pub fn run_bench_ext(cfg: Config) -> u8 needs { OracleSys, std.sys.Stdio } fails
         }
         c.commit()?
     }
-    plsql_ret_ms = ms_since(t5, now_ns())
+    plsql_ret_ms = ms_since(t5, blood_odpi.now_ns())
 
     // Cleanup
     {
@@ -433,7 +433,7 @@ pub fn run_bench_ext(cfg: Config) -> u8 needs { OracleSys, std.sys.Stdio } fails
         drop_bench_ext_table(c, tbl)
     }
 
-    let total_ms = ms_since(t_total_start, now_ns())
+    let total_ms = ms_since(t_total_start, blood_odpi.now_ns())
     println(
         "BENCH_EXT_JSON:{\"driver\":\"blood-odpi\",\"pool_select_ms\":$pool_select_ms,\"merge_ms\":$merge_ms,\"clob_ms\":$clob_ms,\"clob_bytes\":$clob_bytes,\"coll_ms\":$coll_ms,\"plsql_ret_ms\":$plsql_ret_ms,\"total_ms\":$total_ms,\"check_acc\":$acc,\"check_coll\":$coll_sum,\"check_ret\":$ret_sum}",
     )

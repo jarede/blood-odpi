@@ -95,6 +95,8 @@ pub struct PoolConfig {
     pub timeout_secs: u32,
     pub wait_timeout_ms: u32,
     pub ping_interval_secs: i32,
+    pub ping_timeout_ms: i32,
+    pub max_lifetime_session_secs: u32,
     pub get_mode: PoolGetMode,
 }
 
@@ -109,6 +111,8 @@ pub fn PoolConfig.from_config(cfg: Config) -> PoolConfig {
         timeout_secs: 60u32,
         wait_timeout_ms: 5000u32,
         ping_interval_secs: 60i32,
+        ping_timeout_ms: 5000i32,
+        max_lifetime_session_secs: 0u32,
         get_mode: .TimedWait,
     }
 }
@@ -304,6 +308,8 @@ pub fn Context.create_pool(ctx: Context, pcfg: PoolConfig) -> Pool needs { Oracl
         pcfg.timeout_secs,
         pcfg.wait_timeout_ms,
         pcfg.ping_interval_secs,
+        pcfg.ping_timeout_ms,
+        pcfg.max_lifetime_session_secs,
         pool_get_mode_code(pcfg.get_mode),
         mut out_pool,
         mut err_buf,
@@ -313,6 +319,24 @@ pub fn Context.create_pool(ctx: Context, pcfg: PoolConfig) -> Pool needs { Oracl
         fail make_err("pool_create", err_buf, err_len)
     }
     Pool { raw: out_pool }
+}
+
+pub fn Context.client_version(ctx: Context) -> str needs { OracleSys } fails { OracleError } {
+    let ver_buf = [0u8; 64]
+    let ver_len: u64 = 0u64
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.context_client_version(
+        ctx.raw,
+        mut ver_buf,
+        mut ver_len,
+        mut err_buf,
+        mut err_len,
+    )
+    if rc != 0i32 {
+        fail make_err("context_client_version", err_buf, err_len)
+    }
+    decode_utf8_prefix(ver_buf, ver_len)
 }
 
 pub fn Context.close(ctx: Context) needs { OracleSys } {
@@ -407,6 +431,80 @@ pub fn Conn.break_execution(conn: Conn) needs { OracleSys } fails { OracleError 
     let rc = OracleSys.conn_break_execution(conn.raw, mut err_buf, mut err_len)
     if rc != 0i32 {
         fail make_err("conn_break_execution", err_buf, err_len)
+    }
+}
+
+pub fn Conn.server_version(conn: Conn) -> str needs { OracleSys } fails { OracleError } {
+    let ver_buf = [0u8; 512]
+    let ver_len: u64 = 0u64
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.conn_server_version(
+        conn.raw,
+        mut ver_buf,
+        mut ver_len,
+        mut err_buf,
+        mut err_len,
+    )
+    if rc != 0i32 {
+        fail make_err("conn_server_version", err_buf, err_len)
+    }
+    decode_utf8_prefix(ver_buf, ver_len)
+}
+
+pub fn Conn.set_module(conn: Conn, module: str) needs { OracleSys } fails { OracleError } {
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let bytes = std.bytes.of_str(module)
+    let rc = OracleSys.conn_set_module(conn.raw, bytes, mut err_buf, mut err_len)
+    if rc != 0i32 {
+        fail make_err("conn_set_module", err_buf, err_len)
+    }
+}
+
+pub fn Conn.set_action(conn: Conn, action: str) needs { OracleSys } fails { OracleError } {
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let bytes = std.bytes.of_str(action)
+    let rc = OracleSys.conn_set_action(conn.raw, bytes, mut err_buf, mut err_len)
+    if rc != 0i32 {
+        fail make_err("conn_set_action", err_buf, err_len)
+    }
+}
+
+pub fn Conn.set_client_identifier(conn: Conn, id: str) needs { OracleSys } fails { OracleError } {
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let bytes = std.bytes.of_str(id)
+    let rc = OracleSys.conn_set_client_identifier(conn.raw, bytes, mut err_buf, mut err_len)
+    if rc != 0i32 {
+        fail make_err("conn_set_client_identifier", err_buf, err_len)
+    }
+}
+
+pub fn Conn.set_client_info(conn: Conn, info: str) needs { OracleSys } fails { OracleError } {
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let bytes = std.bytes.of_str(info)
+    let rc = OracleSys.conn_set_client_info(conn.raw, bytes, mut err_buf, mut err_len)
+    if rc != 0i32 {
+        fail make_err("conn_set_client_info", err_buf, err_len)
+    }
+}
+
+pub fn Conn.set_current_schema(conn: Conn, schema: str) needs { OracleSys } fails { OracleError } {
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let bytes = std.bytes.of_str(schema)
+    let rc = OracleSys.conn_set_current_schema(conn.raw, bytes, mut err_buf, mut err_len)
+    if rc != 0i32 {
+        fail make_err("conn_set_current_schema", err_buf, err_len)
+    }
+}
+
+pub fn Conn.init_session(conn: Conn, stmts: [str]) needs { OracleSys } fails { OracleError } {
+    for sql in stmts {
+        let _ = conn.exec_dml(sql)?
     }
 }
 

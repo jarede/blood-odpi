@@ -22,6 +22,16 @@ int32_t blood_ora_context_create(
     uint64_t *out_err_len
 );
 
+int32_t blood_ora_context_client_version(
+    uint64_t ctx,
+    uint8_t *ver_buf,
+    size_t ver_buf_len,
+    uint64_t *out_len,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
 void blood_ora_context_destroy(uint64_t ctx);
 
 int32_t blood_ora_last_err_code(void);
@@ -41,6 +51,8 @@ int32_t blood_ora_pool_create(
     uint32_t timeout_secs,
     uint32_t wait_timeout_ms,
     int32_t ping_interval_secs,
+    int32_t ping_timeout_ms,
+    uint32_t max_lifetime_session_secs,
     uint32_t get_mode,
     uint64_t *out_pool,
     uint8_t *err_buf,
@@ -127,6 +139,61 @@ int32_t blood_ora_conn_set_stmt_cache_size(
 
 int32_t blood_ora_conn_break_execution(
     uint64_t conn,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_conn_server_version(
+    uint64_t conn,
+    uint8_t *ver_buf,
+    size_t ver_buf_len,
+    uint64_t *out_len,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_conn_set_module(
+    uint64_t conn,
+    const uint8_t *val,
+    size_t val_len,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_conn_set_action(
+    uint64_t conn,
+    const uint8_t *val,
+    size_t val_len,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_conn_set_client_identifier(
+    uint64_t conn,
+    const uint8_t *val,
+    size_t val_len,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_conn_set_client_info(
+    uint64_t conn,
+    const uint8_t *val,
+    size_t val_len,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_conn_set_current_schema(
+    uint64_t conn,
+    const uint8_t *val,
+    size_t val_len,
     uint8_t *err_buf,
     size_t err_buf_len,
     uint64_t *out_err_len

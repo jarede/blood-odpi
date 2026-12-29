@@ -88,13 +88,9 @@ See full methodology, per-operation latency, the extended feature benchmark (poo
 ## Layout
 
 - `package.blood` — Blood manifest and native C build configuration
-- `ffi.blood` — `extern service` bindings to the C shim
-- `oracle.blood` — Core Blood API (`Context`, `Pool`, `Conn`, `Tx`, `Stmt`, `Var`, `OracleError`, `OracleTimestamp`, `ColInfo`, `BatchResult`, collections, named binds)
-- `observer.blood` — `OracleObserver` telemetry service (`Noop`, `StderrLog`, `execute_observed`)
-- `sql_adapter.blood` — Generic `SqlDb` service, `SqlValue`, `Row`, and `SqlDb.OraclePool` layer
-- `live_verify.blood` — Live Oracle integration test suite (`ORACLE_TEST_LIVE=1`)
-- `main.blood` — Smoke test binary & `.env` loader
-- `bench.blood` — Core (`ORACLE_BENCH=1`) and extended (`ORACLE_BENCH_EXT=1`) benchmark runners
+- `src/ffi.blood`, `src/oracle.blood`, `src/observer.blood`, `src/sql_adapter.blood` — Library package (`blood_odpi`, `src: "src"`, zero `main` or host caps)
+- `runner/` — Workspace member (`blood_odpi_runner`) with smoke test (`main.blood`), live suite (`live_verify.blood`), and benchmarks (`bench.blood`)
+- `workspace.blood` — Workspace root grouping `.` and `runner`
 - `bench/` — Synthetic schema (`schema.sql`), `python_bench.py`, `python_bench_ext.py`, and results (`RESULTS.md`)
 - `csrc/blood_oracle.{h,c}` — Flat C11 shim wrapping ODPI-C
 - `vendor/odpi/` — Vendored ODPI-C `v26.1.0` (Apache-2.0 / UPL)

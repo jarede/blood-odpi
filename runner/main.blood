@@ -1,4 +1,4 @@
-namespace blood_odpi
+namespace blood_odpi_runner
 
 priv fn lookup_env_entry(entries: Vec<(str, str)>, key: str) -> Option<str> {
     for (k, v) in entries {
@@ -17,7 +17,7 @@ priv fn load_dotenv(path: str) -> Vec<(str, str)> needs { std.sys.Fs } {
         _ => return out,
     }
     for line in text.split("\n") {
-        if parse_env_line(line) is .Some(pair) {
+        if blood_odpi.parse_env_line(line) is .Some(pair) {
             out.push(pair)
         }
     }
@@ -41,7 +41,7 @@ priv fn println(msg: str) needs { std.sys.Stdio } {
     }
 }
 
-priv fn run_smoke() -> u8 needs { OracleSys, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { OracleError } {
+priv fn run_smoke() -> u8 needs { blood_odpi.OracleSys, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { blood_odpi.OracleError } {
     let dotenv = load_dotenv(".env")
     let user = resolve_var("ORACLE_USER", dotenv) ?? {
         std.sys.Stdio.eprintln("Missing ORACLE_USER (set env var or add to .env)")
@@ -57,7 +57,7 @@ priv fn run_smoke() -> u8 needs { OracleSys, std.sys.Env, std.sys.Fs, std.sys.St
     }
     let client_lib_dir = resolve_var("ORACLE_CLIENT_LIB_DIR", dotenv) ?? ""
 
-    let cfg = Config {
+    let cfg = blood_odpi.Config {
         user,
         password,
         connect_string,
@@ -65,7 +65,11 @@ priv fn run_smoke() -> u8 needs { OracleSys, std.sys.Env, std.sys.Fs, std.sys.St
     }
 
     if (resolve_var("ORACLE_TEST_LIVE", dotenv) ?? "") == "1" {
-        return run_live_tests(cfg)?
+        let rc = run_live_tests(cfg)?
+        if rc != 0u8 {
+            return rc
+        }
+        return 0u8
     }
 
     if (resolve_var("ORACLE_BENCH_EXT", dotenv) ?? "") == "1" {
@@ -76,7 +80,7 @@ priv fn run_smoke() -> u8 needs { OracleSys, std.sys.Env, std.sys.Fs, std.sys.St
         return run_bench(cfg)?
     }
 
-    let ctx = Context.create(cfg.client_lib_dir)?
+    let ctx = blood_odpi.Context.create(cfg.client_lib_dir)?
     defer ctx.close()
 
     let conn = ctx.connect(cfg)?
@@ -120,14 +124,38 @@ priv fn run_smoke() -> u8 needs { OracleSys, std.sys.Env, std.sys.Fs, std.sys.St
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
-    provide { blood_odpi.OracleSys } {
-        try {
-            run_smoke()?
-        } catch {
-            err => {
-                std.sys.Stdio.eprintln("error: ${err.format()}")
-                1u8
-            },
+    provide { std.tasks.PoolTasks } {
+        provide { blood_odpi.OracleSys } {
+            try {
+                let rc = run_smoke()?
+                if rc != 0u8 {
+                    return rc
+                }
+                let dotenv = load_dotenv(".env")
+                if (resolve_var("ORACLE_TEST_LIVE", dotenv) ?? "") == "1" {
+                    let cfg = blood_odpi.Config {
+                        user: resolve_var("ORACLE_USER", dotenv) ?? "",
+                        password: resolve_var("ORACLE_PASSWORD", dotenv) ?? "",
+                        connect_string: resolve_var("ORACLE_CONNECT_STRING", dotenv) ?? "",
+                        client_lib_dir: resolve_var("ORACLE_CLIENT_LIB_DIR", dotenv) ?? "",
+                    }
+                    let ctx = blood_odpi.Context.create(cfg.client_lib_dir)?
+                    defer ctx.close()
+                    let pcfg = blood_odpi.PoolConfig.from_config(cfg)
+                    let pool = ctx.create_pool(pcfg)?
+                    defer pool.close()
+                    provide { blood_odpi.SqlDb.OraclePool(pool) } {
+                        check_sql_db_layer()?
+                    }
+                    println("[live] SqlDb.OraclePool layer: ok")
+                }
+                0u8
+            } catch {
+                err => {
+                    std.sys.Stdio.eprintln("error: ${err.format()}")
+                    1u8
+                },
+            }
         }
     }
 }

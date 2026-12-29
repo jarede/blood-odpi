@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  c-shim-and-hygiene:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compile C shim and vendored ODPI-C
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter \
+            -Ivendor/odpi/include -Ivendor/odpi/src -Icsrc \
+            -c csrc/blood_oracle.c -o /tmp/blood_oracle.o
+          cc -std=c11 -O2 -Wno-unused-parameter \
+            -Ivendor/odpi/include -Ivendor/odpi/src \
+            -c vendor/odpi/embed/dpi.c -o /tmp/dpi.o
+
+      - name: Repository hygiene checks
+        run: |
+          ! git ls-files | grep -E '(^|/)\.env$|wallet/'
+          git ls-files

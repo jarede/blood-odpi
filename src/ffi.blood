@@ -10,6 +10,15 @@ pub shareable extern service OracleSys {
     ) -> i32 = "blood_ora_context_create";
 
     @target(os: "linux", os: "macos")
+    pub fn context_client_version(
+        ctx: u64,
+        mut ver_buf: [u8],
+        mut out_len: u64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_context_client_version";
+
+    @target(os: "linux", os: "macos")
     pub fn context_destroy(ctx: u64) = "blood_ora_context_destroy";
 
     @target(os: "linux", os: "macos")
@@ -30,6 +39,8 @@ pub shareable extern service OracleSys {
         timeout_secs: u32,
         wait_timeout_ms: u32,
         ping_interval_secs: i32,
+        ping_timeout_ms: i32,
+        max_lifetime_session_secs: u32,
         get_mode: u32,
         mut out_pool: u64,
         mut err_buf: [u8],
@@ -117,6 +128,55 @@ pub shareable extern service OracleSys {
         mut err_buf: [u8],
         mut out_err_len: u64,
     ) -> i32 = "blood_ora_conn_break_execution";
+
+    @target(os: "linux", os: "macos")
+    pub fn conn_server_version(
+        conn: u64,
+        mut ver_buf: [u8],
+        mut out_len: u64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_conn_server_version";
+
+    @target(os: "linux", os: "macos")
+    pub fn conn_set_module(
+        conn: u64,
+        val: [u8],
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_conn_set_module";
+
+    @target(os: "linux", os: "macos")
+    pub fn conn_set_action(
+        conn: u64,
+        val: [u8],
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_conn_set_action";
+
+    @target(os: "linux", os: "macos")
+    pub fn conn_set_client_identifier(
+        conn: u64,
+        val: [u8],
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_conn_set_client_identifier";
+
+    @target(os: "linux", os: "macos")
+    pub fn conn_set_client_info(
+        conn: u64,
+        val: [u8],
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_conn_set_client_info";
+
+    @target(os: "linux", os: "macos")
+    pub fn conn_set_current_schema(
+        conn: u64,
+        val: [u8],
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_conn_set_current_schema";
 
     @target(os: "linux", os: "macos")
     pub fn conn_close(conn: u64) = "blood_ora_conn_close";

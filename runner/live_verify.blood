@@ -1,4 +1,4 @@
-namespace blood_odpi
+namespace blood_odpi_runner
 
 priv fn log_live(msg: str) needs { std.sys.Stdio } {
     try {
@@ -8,7 +8,7 @@ priv fn log_live(msg: str) needs { std.sys.Stdio } {
     }
 }
 
-priv fn drop_table_quiet(conn: Conn, name: str) needs { OracleSys } {
+priv fn drop_table_quiet(conn: blood_odpi.Conn, name: str) needs { blood_odpi.OracleSys } {
     try {
         let _ = conn.exec_dml("DROP TABLE $name PURGE")?
     } catch {
@@ -16,14 +16,14 @@ priv fn drop_table_quiet(conn: Conn, name: str) needs { OracleSys } {
     }
 }
 
-pub fn run_live_tests(cfg: Config) -> u8 needs { OracleSys, std.sys.Stdio } fails { OracleError } {
+pub fn run_live_tests(cfg: blood_odpi.Config) -> u8 needs { blood_odpi.OracleSys, std.tasks.Tasks, std.sys.Stdio } fails { blood_odpi.OracleError } {
     log_live("[live] starting phase 1 tests (v0.2.0)")
 
-    let ctx = Context.create(cfg.client_lib_dir)?
+    let ctx = blood_odpi.Context.create(cfg.client_lib_dir)?
     defer ctx.close()
 
-    // 1. Pool create, acquire, counts, release
-    let pcfg = PoolConfig {
+    // 1. blood_odpi.Pool create, acquire, counts, release
+    let pcfg = blood_odpi.PoolConfig {
         user: cfg.user.clone(),
         password: cfg.password.clone(),
         connect_string: cfg.connect_string.clone(),
@@ -33,6 +33,8 @@ pub fn run_live_tests(cfg: Config) -> u8 needs { OracleSys, std.sys.Stdio } fail
         timeout_secs: 60u32,
         wait_timeout_ms: 5000u32,
         ping_interval_secs: 60i32,
+        ping_timeout_ms: 5000i32,
+        max_lifetime_session_secs: 0u32,
         get_mode: .TimedWait,
     }
     let pool = ctx.create_pool(pcfg)?
@@ -129,7 +131,7 @@ pub fn run_live_tests(cfg: Config) -> u8 needs { OracleSys, std.sys.Stdio } fail
             }
             log_live("[live] ORA-00054 FOR UPDATE NOWAIT detection: ok")
 
-            // 6. Tx helper rollback test
+            // 6. blood_odpi.Tx helper rollback test
             {
                 let tx = c1.begin_tx()
                 defer tx.rollback_if_uncommitted()
@@ -177,12 +179,12 @@ pub fn run_live_tests(cfg: Config) -> u8 needs { OracleSys, std.sys.Stdio } fail
             big_bytes.push((i % 251u64).to_u8())
         }
 
-        let ts_in = OracleTimestamp {
+        let ts_in = blood_odpi.OracleTimestamp {
             year: 2026i16, month: 12u8, day: 29u8,
             hour: 14u8, minute: 35u8, second: 42u8,
             fsecond: 654321000u32, tz_hour_offset: 0i8, tz_minute_offset: 0i8,
         }
-        let tstz_in = OracleTimestamp {
+        let tstz_in = blood_odpi.OracleTimestamp {
             year: 2026i16, month: 12u8, day: 29u8,
             hour: 14u8, minute: 35u8, second: 42u8,
             fsecond: 123000000u32, tz_hour_offset: -3i8, tz_minute_offset: 0i8,
@@ -291,7 +293,7 @@ pub fn run_live_tests(cfg: Config) -> u8 needs { OracleSys, std.sys.Stdio } fail
         }
         log_live("[live] INSERT ... RETURNING INTO: ok")
 
-        // 3. SYS_REFCURSOR fetch via Var.get_cursor()
+        // 3. SYS_REFCURSOR fetch via blood_odpi.Var.get_cursor()
         {
             let v_cur = c1.new_var_cursor()?
             defer v_cur.close()
@@ -355,9 +357,9 @@ pub fn run_live_tests(cfg: Config) -> u8 needs { OracleSys, std.sys.Stdio } fail
         log_live("[live] execute_many_ext (batch_errors + rowcounts): ok")
         log_live("[live] phase 3 PASSED")
 
-        // Phase 4 tests (v0.5.0): OracleObserver + SqlDb adapter
+        // Phase 4 tests (v0.5.0): blood_odpi.OracleObserver + blood_odpi.SqlDb adapter
         log_live("[live] starting phase 4 tests (v0.5.0)")
-        provide { OracleObserver.Noop } {
+        provide { blood_odpi.OracleObserver.Noop } {
             let s_obs = c1.prepare("SELECT COUNT(*) FROM $tbl3")?
             defer s_obs.close()
             let _ = s_obs.execute_observed("SELECT COUNT(*) FROM $tbl3")?
@@ -366,20 +368,79 @@ pub fn run_live_tests(cfg: Config) -> u8 needs { OracleSys, std.sys.Stdio } fail
         }
         log_live("[live] OracleObserver.Noop + execute_observed: ok")
     }
-
-    // Test SqlDb.OraclePool layer
-    provide { SqlDb.OraclePool(pool) } {
-        let params: Vec<SqlValue> = [.Int(20i64), .Int(22i64)]
-        let maybe_row = SqlDb.query_one("SELECT :1 + :2 AS total FROM DUAL", params)?
-        if maybe_row is .Some(row) {
-            assert (row.get_str(0u64) ?? "") == "42"
-        } else {
-            assert false
-        }
-    }
-    log_live("[live] SqlDb.OraclePool layer: ok")
     log_live("[live] phase 4 PASSED")
+
+    // Phase 6 tests (v0.7.0): versions, session instrumentation, concurrent pool stress
+    log_live("[live] starting phase 6 tests (v0.7.0)")
+    let cli_ver = ctx.client_version()?
+    assert cli_ver.len() > 0u64
+    {
+        let c = pool.acquire()?
+        defer c.close()
+        let srv_ver = c.server_version()?
+        assert srv_ver.len() > 0u64
+        c.set_module("blood-odpi-test")?
+        c.set_action("live-verify")?
+        c.set_client_identifier("cid-42")?
+        c.set_client_info("info-1")?
+        let s = c.prepare("SELECT SYS_CONTEXT('USERENV','MODULE'), SYS_CONTEXT('USERENV','ACTION'), SYS_CONTEXT('USERENV','CLIENT_IDENTIFIER'), SYS_CONTEXT('USERENV','CLIENT_INFO') FROM DUAL")?
+        defer s.close()
+        let _ = s.execute()?
+        assert s.fetch()?
+        assert (s.get_str(1u32)? ?? "") == "blood-odpi-test"
+        assert (s.get_str(2u32)? ?? "") == "live-verify"
+        assert (s.get_str(3u32)? ?? "") == "cid-42"
+        assert (s.get_str(4u32)? ?? "") == "info-1"
+        log_live("[live] client=$cli_ver server=$srv_ver session_ctx: ok")
+    }
+
+    // Concurrent pool stress: 4 workers x 10 parameterized queries = 40 queries
+    let expected_sum = 4i64 * 55i64
+    let actual_sum = scope {
+        let t1 = fork { pool_worker_sum(pool, 10i64)? }
+        let t2 = fork { pool_worker_sum(pool, 10i64)? }
+        let t3 = fork { pool_worker_sum(pool, 10i64)? }
+        let t4 = fork { pool_worker_sum(pool, 10i64)? }
+        let r1 = t1.join()
+        let r2 = t2.join()
+        let r3 = t3.join()
+        let r4 = t4.join()
+        r1? + r2? + r3? + r4?
+    }
+    assert actual_sum == expected_sum
+    assert pool.busy_count()? == 0u32
+    log_live("[live] concurrent pool stress (4x10=40 queries, sum=$actual_sum, busy=0): ok")
+    log_live("[live] phase 6 PASSED")
 
     log_live("[live] ALL PHASES PASSED")
     0u8
+}
+
+priv fn pool_worker_sum(
+    pool: blood_odpi.Pool,
+    iters: i64,
+) -> i64 needs { blood_odpi.OracleSys } fails { blood_odpi.OracleError } {
+    let acc = 0i64
+    for i in 1i64..(iters + 1i64) {
+        let c = pool.acquire()?
+        defer c.close()
+        let s = c.prepare("SELECT :1 FROM DUAL")?
+        defer s.close()
+        s.bind_i64(1u32, i)?
+        let _ = s.execute()?
+        if s.fetch()? {
+            acc = acc + (s.get_i64(1u32)? ?? 0i64)
+        }
+    }
+    acc
+}
+
+pub fn check_sql_db_layer() needs { blood_odpi.SqlDb } fails { blood_odpi.OracleError } {
+    let params: Vec<blood_odpi.SqlValue> = [.Int(20i64), .Int(22i64)]
+    let maybe_row = blood_odpi.SqlDb.query_one("SELECT :1 + :2 AS total FROM DUAL", params)?
+    if maybe_row is .Some(row) {
+        assert (row.get_str(0u64) ?? "") == "42"
+    } else {
+        assert false
+    }
 }

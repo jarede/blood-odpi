@@ -4,7 +4,7 @@ Guidelines for contributing to `blood-odpi` (public repository). Keep all code, 
 
 ## Architecture & FFI Invariants
 
-- **Layout:** `csrc/blood_oracle.{h,c}` (flat C11 shim over unmodified `vendor/odpi/`, ODPI-C `v26.1.0`), `ffi.blood` (`shareable extern service OracleSys` bound to `blood_ora_*`), `oracle.blood` (Blood API: `Context`, `Pool`, `Conn`, `Tx`, `Stmt`, `Var`, `OracleError`, `OracleTimestamp`, `ColInfo`, `BatchResult`, collections, named binds), `observer.blood` (`OracleObserver` telemetry service), `sql_adapter.blood` (`SqlDb` service, `SqlValue`, `Row`, `SqlDb.OraclePool`), `live_verify.blood` (live integration suite), `main.blood` (smoke test & `.env` loader), `bench.blood` / `bench/` (core & extended benchmark suite).
+- **Layout:** `csrc/blood_oracle.{h,c}` (flat C11 shim over unmodified `vendor/odpi/`, ODPI-C `v26.1.0`), `src/ffi.blood` (`shareable extern service OracleSys` bound to `blood_ora_*`), `src/oracle.blood` (Blood API: `Context`, `Pool`, `Conn`, `Tx`, `Stmt`, `Var`, `OracleError`, `OracleTimestamp`, `ColInfo`, `BatchResult`, collections, named binds, session instrumentation), `src/observer.blood` (`OracleObserver` telemetry service), `src/sql_adapter.blood` (`SqlDb` service, `SqlValue`, `Row`, `SqlDb.OraclePool`), `runner/live_verify.blood` (live integration suite), `runner/main.blood` (smoke test & `.env` loader), `runner/bench.blood` / `bench/` (core & extended benchmark suite).
 - **C ABI:**
   - Prefix C symbols with `blood_ora_` (required by `package.blood` `ffi.symbols`) and keep `@target(os: "linux", os: "macos")` on `ffi.blood` declarations.
   - Pass slices (`[T]` / `mut [T]`) as `(ptr, size_t len)` — UTF-8 `[u8]` for strings (no NUL-termination) and typed slices for array binds/buffers.
@@ -27,10 +27,10 @@ Offline checks (no `.env` or Instant Client required):
 ```sh
 blood check
 blood test
-blood build --release -o build/blood_odpi
+blood build blood_odpi_runner.main --release -o build/blood_odpi
 ```
 
-> **FFI warning:** `blood check` does **not** compile C, and nothing automatically checks that `ffi.blood` matches `csrc/blood_oracle.h`. For any FFI change, update `.h`, `.c`, `ffi.blood`, and `oracle.blood` together, verify types and argument order manually, and run the live smoke test (`./build/blood_odpi`). State clearly if you could not run it.
+> **FFI warning:** `blood check` does **not** compile C, and nothing automatically checks that `src/ffi.blood` matches `csrc/blood_oracle.h`. For any FFI change, update `.h`, `.c`, `src/ffi.blood`, and `src/oracle.blood` together, verify types and argument order manually, and run the live smoke test (`./build/blood_odpi`). State clearly if you could not run it.
 
 ## Benchmarks & Releases
 

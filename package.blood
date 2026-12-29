@@ -1,7 +1,7 @@
 Package {
     name: "blood_odpi"
-    version: "0.6.0"
-    entry: "blood_odpi.main"
+    version: "0.7.0"
+    src: "src"
     ffi: Ffi {
         symbols: ["blood_ora_*"]
         macos: Link {

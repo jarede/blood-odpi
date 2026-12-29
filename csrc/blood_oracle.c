@@ -155,7 +155,7 @@ int32_t blood_ora_context_create(
 
     dpiContextCreateParams params;
     memset(&params, 0, sizeof(params));
-    params.defaultDriverName = "blood-odpi : 0.6.0";
+    params.defaultDriverName = "blood-odpi : 0.7.0";
     if (lib_dir_c) {
         params.oracleClientLibDir = lib_dir_c;
     }
@@ -187,6 +187,34 @@ int32_t blood_ora_context_create(
     return 0;
 }
 
+int32_t blood_ora_context_client_version(
+    uint64_t ctx,
+    uint8_t *ver_buf,
+    size_t ver_buf_len,
+    uint64_t *out_len,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+) {
+    if (ctx == 0) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "ctx is NULL");
+        return -1;
+    }
+    blood_ora_ctx_t *wrap = (blood_ora_ctx_t *)(uintptr_t)ctx;
+    dpiVersionInfo vi;
+    if (dpiContext_getClientVersion(wrap->dpi_ctx, &vi) < 0) {
+        write_dpi_error(wrap->dpi_ctx, err_buf, err_buf_len, out_err_len);
+        return -1;
+    }
+    char tmp[64];
+    int n = snprintf(tmp, sizeof(tmp), "%d.%d.%d.%d.%d",
+                     vi.versionNum, vi.releaseNum, vi.updateNum,
+                     vi.portReleaseNum, vi.portUpdateNum);
+    write_bytes_out(tmp, n > 0 ? (size_t)n : 0, ver_buf, ver_buf_len, out_len);
+    if (out_err_len) *out_err_len = 0;
+    return 0;
+}
+
 void blood_ora_context_destroy(uint64_t ctx) {
     if (ctx == 0) {
         return;
@@ -213,6 +241,8 @@ int32_t blood_ora_pool_create(
     uint32_t timeout_secs,
     uint32_t wait_timeout_ms,
     int32_t ping_interval_secs,
+    int32_t ping_timeout_ms,
+    uint32_t max_lifetime_session_secs,
     uint32_t get_mode,
     uint64_t *out_pool,
     uint8_t *err_buf,
@@ -245,6 +275,8 @@ int32_t blood_ora_pool_create(
     pool_params.timeout = timeout_secs;
     pool_params.waitTimeout = wait_timeout_ms;
     pool_params.pingInterval = ping_interval_secs;
+    pool_params.pingTimeout = ping_timeout_ms;
+    pool_params.maxLifetimeSession = max_lifetime_session_secs;
     switch (get_mode) {
         case 0: pool_params.getMode = DPI_MODE_POOL_GET_WAIT; break;
         case 1: pool_params.getMode = DPI_MODE_POOL_GET_NOWAIT; break;
@@ -555,6 +587,142 @@ int32_t blood_ora_conn_break_execution(
     if (out_err_len) {
         *out_err_len = 0;
     }
+    return 0;
+}
+
+int32_t blood_ora_conn_server_version(
+    uint64_t conn,
+    uint8_t *ver_buf,
+    size_t ver_buf_len,
+    uint64_t *out_len,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+) {
+    if (conn == 0) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "conn is NULL");
+        return -1;
+    }
+    blood_ora_conn_t *wrap = (blood_ora_conn_t *)(uintptr_t)conn;
+    const char *rel = NULL;
+    uint32_t rel_len = 0;
+    dpiVersionInfo vi;
+    if (dpiConn_getServerVersion(wrap->dpi_conn, &rel, &rel_len, &vi) < 0) {
+        write_dpi_error(wrap->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+        return -1;
+    }
+    write_bytes_out(rel, rel_len, ver_buf, ver_buf_len, out_len);
+    if (out_err_len) *out_err_len = 0;
+    return 0;
+}
+
+int32_t blood_ora_conn_set_module(
+    uint64_t conn,
+    const uint8_t *val,
+    size_t val_len,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+) {
+    if (conn == 0) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "conn is NULL");
+        return -1;
+    }
+    blood_ora_conn_t *wrap = (blood_ora_conn_t *)(uintptr_t)conn;
+    const char *ptr = (val_len > 0 && val) ? (const char *)val : "";
+    if (dpiConn_setModule(wrap->dpi_conn, ptr, (uint32_t)val_len) < 0) {
+        write_dpi_error(wrap->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+        return -1;
+    }
+    if (out_err_len) *out_err_len = 0;
+    return 0;
+}
+
+int32_t blood_ora_conn_set_action(
+    uint64_t conn,
+    const uint8_t *val,
+    size_t val_len,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+) {
+    if (conn == 0) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "conn is NULL");
+        return -1;
+    }
+    blood_ora_conn_t *wrap = (blood_ora_conn_t *)(uintptr_t)conn;
+    const char *ptr = (val_len > 0 && val) ? (const char *)val : "";
+    if (dpiConn_setAction(wrap->dpi_conn, ptr, (uint32_t)val_len) < 0) {
+        write_dpi_error(wrap->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+        return -1;
+    }
+    if (out_err_len) *out_err_len = 0;
+    return 0;
+}
+
+int32_t blood_ora_conn_set_client_identifier(
+    uint64_t conn,
+    const uint8_t *val,
+    size_t val_len,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+) {
+    if (conn == 0) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "conn is NULL");
+        return -1;
+    }
+    blood_ora_conn_t *wrap = (blood_ora_conn_t *)(uintptr_t)conn;
+    const char *ptr = (val_len > 0 && val) ? (const char *)val : "";
+    if (dpiConn_setClientIdentifier(wrap->dpi_conn, ptr, (uint32_t)val_len) < 0) {
+        write_dpi_error(wrap->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+        return -1;
+    }
+    if (out_err_len) *out_err_len = 0;
+    return 0;
+}
+
+int32_t blood_ora_conn_set_client_info(
+    uint64_t conn,
+    const uint8_t *val,
+    size_t val_len,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+) {
+    if (conn == 0) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "conn is NULL");
+        return -1;
+    }
+    blood_ora_conn_t *wrap = (blood_ora_conn_t *)(uintptr_t)conn;
+    const char *ptr = (val_len > 0 && val) ? (const char *)val : "";
+    if (dpiConn_setClientInfo(wrap->dpi_conn, ptr, (uint32_t)val_len) < 0) {
+        write_dpi_error(wrap->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+        return -1;
+    }
+    if (out_err_len) *out_err_len = 0;
+    return 0;
+}
+
+int32_t blood_ora_conn_set_current_schema(
+    uint64_t conn,
+    const uint8_t *val,
+    size_t val_len,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+) {
+    if (conn == 0) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "conn is NULL");
+        return -1;
+    }
+    blood_ora_conn_t *wrap = (blood_ora_conn_t *)(uintptr_t)conn;
+    const char *ptr = (val_len > 0 && val) ? (const char *)val : "";
+    if (dpiConn_setCurrentSchema(wrap->dpi_conn, ptr, (uint32_t)val_len) < 0) {
+        write_dpi_error(wrap->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+        return -1;
+    }
+    if (out_err_len) *out_err_len = 0;
     return 0;
 }
 
