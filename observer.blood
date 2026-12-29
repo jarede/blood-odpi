@@ -1,4 +1,4 @@
-namespace oracle_client
+namespace blood_odpi
 
 @derive(std.Eq, std.Show)
 pub struct QueryEvent {

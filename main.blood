@@ -1,4 +1,4 @@
-namespace oracle_client
+namespace blood_odpi
 
 priv fn lookup_env_entry(entries: Vec<(str, str)>, key: str) -> Option<str> {
     for (k, v) in entries {
@@ -120,7 +120,7 @@ priv fn run_smoke() -> u8 needs { OracleSys, std.sys.Env, std.sys.Fs, std.sys.St
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
-    provide { oracle_client.OracleSys } {
+    provide { blood_odpi.OracleSys } {
         try {
             run_smoke()?
         } catch {

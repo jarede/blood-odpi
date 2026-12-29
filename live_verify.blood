@@ -1,4 +1,4 @@
-namespace oracle_client
+namespace blood_odpi
 
 priv fn log_live(msg: str) needs { std.sys.Stdio } {
     try {

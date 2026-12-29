@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guidelines for contributing to `oracle-client-blood` (public repository). Keep all code, comments, commit messages, documentation, and benchmark schemas in **English** and strictly generic.
+Guidelines for contributing to `blood-odpi` (public repository). Keep all code, comments, commit messages, documentation, and benchmark schemas in **English** and strictly generic.
 
 ## Architecture & FFI Invariants
 
@@ -27,18 +27,18 @@ Offline checks (no `.env` or Instant Client required):
 ```sh
 blood check
 blood test
-blood build --release -o build/oracle_client
+blood build --release -o build/blood_odpi
 ```
 
-> **FFI warning:** `blood check` does **not** compile C, and nothing automatically checks that `ffi.blood` matches `csrc/blood_oracle.h`. For any FFI change, update `.h`, `.c`, `ffi.blood`, and `oracle.blood` together, verify types and argument order manually, and run the live smoke test (`./build/oracle_client`). State clearly if you could not run it.
+> **FFI warning:** `blood check` does **not** compile C, and nothing automatically checks that `ffi.blood` matches `csrc/blood_oracle.h`. For any FFI change, update `.h`, `.c`, `ffi.blood`, and `oracle.blood` together, verify types and argument order manually, and run the live smoke test (`./build/blood_odpi`). State clearly if you could not run it.
 
 ## Benchmarks & Releases
 
-- `ORACLE_TEST_LIVE=1 ./build/oracle_client` runs the live integration suite (`live_verify.blood`) on disposable `test_ocb_*` tables and drops them on exit.
-- `ORACLE_BENCH=1 ./build/oracle_client` **inserts, updates, deletes, and commits** in `bench_*` tables. Use only a disposable schema, ask before running, and never put `ORACLE_BENCH=1` in `.env`. Initialize first with `bench/.venv/bin/python bench/python_bench.py --init-schema` (see `bench/RESULTS.md`).
-- `ORACLE_BENCH_EXT=1 ./build/oracle_client` runs the extended feature benchmark (pool acquire+SELECT, `MERGE INTO`, 32 KB `CLOB`, `SYS.ODCINUMBERLIST`, PL/SQL `OUT` + `RETURNING INTO`) on a disposable table dropped on exit.
+- `ORACLE_TEST_LIVE=1 ./build/blood_odpi` runs the live integration suite (`live_verify.blood`) on disposable `test_ocb_*` tables and drops them on exit.
+- `ORACLE_BENCH=1 ./build/blood_odpi` **inserts, updates, deletes, and commits** in `bench_*` tables. Use only a disposable schema, ask before running, and never put `ORACLE_BENCH=1` in `.env`. Initialize first with `bench/.venv/bin/python bench/python_bench.py --init-schema` (see `bench/RESULTS.md`).
+- `ORACLE_BENCH_EXT=1 ./build/blood_odpi` runs the extended feature benchmark (pool acquire+SELECT, `MERGE INTO`, 32 KB `CLOB`, `SYS.ODCINUMBERLIST`, PL/SQL `OUT` + `RETURNING INTO`) on a disposable table dropped on exit.
 - Confirm both drivers produce the same row counts and checksum (`35015000` for the current workload).
-- Record date (`YYYY-MM-DD`), `oracle-client-blood` version/tag, `blood --version`, and `python-oracledb` version in `README.md` and the **Release History** table in `bench/RESULTS.md`.
+- Record date (`YYYY-MM-DD`), `blood-odpi` version/tag, `blood --version`, and `python-oracledb` version in `README.md` and the **Release History** table in `bench/RESULTS.md`.
 - On version bumps, update `package.blood` (`version`), `csrc/blood_oracle.c` (`params.defaultDriverName`), `README.md`, and `bench/RESULTS.md`, then tag `vX.Y.Z`.
 
 ## Upstream Blood Feedback (`anomalyco/blood`)
@@ -47,7 +47,7 @@ blood build --release -o build/oracle_client
 2. Read `.github/ISSUE_TEMPLATE/` in `anomalyco/blood` (`compiler_bug.md` for compiler/`std`/`pkg`, `bug_report.md` for `apps/`, `feature_request.md` for enhancements) and follow its sections. Report security issues privately via GitHub Security Advisories, never as public issues.
 3. Include a minimal, self-contained reproduction verified locally whenever possible.
 4. Present an English draft and **wait for explicit approval** before opening the issue.
-5. Reference `https://github.com/jarede/oracle-client-blood` as context, and add the attribution footer: `_Clanked with <agent> (<exact model>, <effort>) — reviewed by @jarede._`
+5. Reference `https://github.com/jarede/blood-odpi` as context, and add the attribution footer: `_Clanked with <agent> (<exact model>, <effort>) — reviewed by @jarede._`
 
 ## Secrets & Hygiene
 

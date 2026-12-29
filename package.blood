@@ -1,7 +1,7 @@
 Package {
-    name: "oracle_client"
+    name: "blood_odpi"
     version: "0.5.0"
-    entry: "oracle_client.main"
+    entry: "blood_odpi.main"
     ffi: Ffi {
         symbols: ["blood_ora_*"]
         macos: Link {

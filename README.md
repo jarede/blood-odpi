@@ -1,6 +1,9 @@
-# oracle-client-blood
+# blood-odpi
 
-Native Oracle Database client for the [Blood](https://github.com/anomalyco/blood) programming language, powered by [ODPI-C](https://oracle.github.io/odpi/) (`v26.1.0`).
+Unofficial native [ODPI-C](https://oracle.github.io/odpi/) (`v26.1.0`) database client for the [Blood](https://github.com/anomalyco/blood) programming language.
+
+> [!NOTE]
+> `blood-odpi` is an independent, unofficial community project and is not affiliated with, endorsed by, or sponsored by Oracle Corporation. Oracle is a registered trademark of Oracle and/or its affiliates.
 
 > [!WARNING]
 > Early work-in-progress. Both Blood (`0.0.x`) and this client are pre-1.0 and APIs may change.
@@ -30,13 +33,13 @@ cp .env.example .env
 ```sh
 blood check
 blood test
-blood build -o build/oracle_client
+blood build -o build/blood_odpi
 ```
 
 3. Run the smoke test against your Oracle database:
 
 ```sh
-./build/oracle_client
+./build/blood_odpi
 ```
 
 It connects, pings, runs `SELECT 1 FROM DUAL`, reads `v$version`, and executes a parameterized bind query (`SELECT :1 + :2 AS total, :3 AS greeting FROM DUAL`).
@@ -57,7 +60,7 @@ Latest run: **`v0.5.0`** · **2026-12-29** · **Blood `0.0.26 (#26b18274)`** · 
 
 Tested against **Oracle Database 19c ATP** (`sa-saopaulo-1`, 1-way TLS) using **Oracle Instant Client 23.26**, identical SQL, `fetchArraySize = 1000`, and **27,000 rows processed** per run (checksum `35015000` in both drivers):
 
-| Metric | `python-oracledb 26.2.0` (thick) | `oracle-client-blood` (release) | Improvement |
+| Metric | `python-oracledb 26.2.0` (thick) | `blood-odpi` (release) | Improvement |
 |---|---:|---:|---|
 | **Total wall time** | `5.91 s` | **`5.17 s`** | **1.14× faster** |
 | **Connect + Ping (cold)** | `897.7 ms` | **`381.0 ms`** | **2.36× faster** |

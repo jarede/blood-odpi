@@ -1,4 +1,4 @@
-namespace oracle_client
+namespace blood_odpi
 
 priv const BENCH_ITEMS: u64 = 2000u64
 priv const BENCH_EVENTS: u64 = 3000u64
@@ -268,7 +268,7 @@ pub fn run_bench(cfg: Config) -> u8 needs { OracleSys, std.sys.Stdio } fails { O
     let deleted_total = r_del_evt.rows_affected + r_del_cat.rows_affected
 
     println(
-        "BENCH_JSON:{\"driver\":\"oracle-client-blood\",\"connect_ms\":$connect_ms,\"insert_ms\":$insert_ms,\"inserted_rows\":$inserted_total,\"select_total_ms\":$select_total_ms,\"select_p50_ms\":$select_p50_ms,\"select_p95_ms\":$select_p95_ms,\"select_rows\":$select_rows,\"update_single_total_ms\":$upd_single_total_ms,\"update_single_p50_ms\":$upd_single_p50_ms,\"update_single_p95_ms\":$upd_single_p95_ms,\"update_batch_ms\":$upd_batch_ms,\"updated_rows\":$updated_total,\"delete_ms\":$delete_ms,\"deleted_rows\":$deleted_total,\"total_ms\":$total_ms,\"checksum\":$checksum}",
+        "BENCH_JSON:{\"driver\":\"blood-odpi\",\"connect_ms\":$connect_ms,\"insert_ms\":$insert_ms,\"inserted_rows\":$inserted_total,\"select_total_ms\":$select_total_ms,\"select_p50_ms\":$select_p50_ms,\"select_p95_ms\":$select_p95_ms,\"select_rows\":$select_rows,\"update_single_total_ms\":$upd_single_total_ms,\"update_single_p50_ms\":$upd_single_p50_ms,\"update_single_p95_ms\":$upd_single_p95_ms,\"update_batch_ms\":$upd_batch_ms,\"updated_rows\":$updated_total,\"delete_ms\":$delete_ms,\"deleted_rows\":$deleted_total,\"total_ms\":$total_ms,\"checksum\":$checksum}",
     )
     0u8
 }
@@ -435,7 +435,7 @@ pub fn run_bench_ext(cfg: Config) -> u8 needs { OracleSys, std.sys.Stdio } fails
 
     let total_ms = ms_since(t_total_start, now_ns())
     println(
-        "BENCH_EXT_JSON:{\"driver\":\"oracle-client-blood\",\"pool_select_ms\":$pool_select_ms,\"merge_ms\":$merge_ms,\"clob_ms\":$clob_ms,\"clob_bytes\":$clob_bytes,\"coll_ms\":$coll_ms,\"plsql_ret_ms\":$plsql_ret_ms,\"total_ms\":$total_ms,\"check_acc\":$acc,\"check_coll\":$coll_sum,\"check_ret\":$ret_sum}",
+        "BENCH_EXT_JSON:{\"driver\":\"blood-odpi\",\"pool_select_ms\":$pool_select_ms,\"merge_ms\":$merge_ms,\"clob_ms\":$clob_ms,\"clob_bytes\":$clob_bytes,\"coll_ms\":$coll_ms,\"plsql_ret_ms\":$plsql_ret_ms,\"total_ms\":$total_ms,\"check_acc\":$acc,\"check_coll\":$coll_sum,\"check_ret\":$ret_sum}",
     )
     0u8
 }

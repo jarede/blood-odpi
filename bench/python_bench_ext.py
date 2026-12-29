@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Extended feature benchmark for python-oracledb (thick mode) vs oracle-client-blood.
+"""Extended feature benchmark for python-oracledb (thick mode) vs blood-odpi.
 
 Covers:
   1. Pooled acquire + parameterized SELECT (100 iterations)

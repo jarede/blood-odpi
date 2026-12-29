@@ -1,4 +1,4 @@
-namespace oracle_client
+namespace blood_odpi
 
 pub enum SqlValue {
     Null,
