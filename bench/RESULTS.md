@@ -6,8 +6,36 @@ Apples-to-apples benchmark comparing `blood-odpi` (release build, ODPI-C `v26.1.
 
 | Date | `blood-odpi` | Blood Compiler | `python-oracledb` | Total Wall Time | Total CPU | Peak Memory | Artifact Size |
 |---|---|---|---|---:|---:|---:|---:|
+| **2026-12-29** | [`v0.6.0`](#v060--2026-12-29) (ext) | `0.0.26 (#26b18274)` | `26.2.0` (thick) | `6.94 s` (vs `8.98 s`) | `0.31 s` (vs `1.06 s`) | `14.7 MB` (vs `38.9 MB`) | `557 KB` (vs `32 MB`) |
 | **2026-12-29** | [`v0.5.0`](#v050--2026-12-29) | `0.0.26 (#26b18274)` | `26.2.0` (thick) | `5.17 s` (vs `5.91 s`) | `0.30 s` (vs `0.95 s`) | `16.7 MB` (vs `45.9 MB`) | `557 KB` (vs `32 MB`) |
 | **2026-12-29** | [`v0.1.0`](#v010--2026-12-29) | `0.0.26 (#26b18274)` | `26.2.0` (thick) | `5.45 s` (vs `6.06 s`) | `0.33 s` (vs `0.99 s`) | `18.5 MB` (vs `45.3 MB`) | `440 KB` (vs `32 MB`) |
+
+---
+
+## v0.6.0 — 2026-12-29
+
+### Changes
+
+- **Inline `CLOB`/`NCLOB`/`BLOB` bind & fetch:** `bind_bytes_impl` now binds `CLOB` and `>32 KB BLOB` payloads inline via `DPI_ORACLE_TYPE_LONG_VARCHAR` / `DPI_ORACLE_TYPE_LONG_RAW` (up to 1 GiB, keeping temp LOB fallback above 1 GiB), and `blood_ora_stmt_execute_mode` automatically defines `CLOB`/`NCLOB`/`BLOB` query columns inline.
+- **Per-connection `dpiObjectType` cache:** `conn_get_cached_object_type` caches resolved object types (e.g. `SYS.ODCINUMBERLIST`) per connection and releases them on `conn_close`, eliminating repeated `dpiConn_getObjectType` round-trips.
+
+### Extended Feature Benchmark (`ORACLE_BENCH_EXT=1` vs `bench/python_bench_ext.py`)
+
+Integrity checks matched identically in both drivers (`clob_bytes = 655360`, `check_acc = 6050`, `check_coll = 7218000`, `check_ret = 202900`). Protocol: 1 warm-up run + 1 measured run per driver under `/usr/bin/time -l`.
+
+| KPI | `python-oracledb` (thick) | `blood-odpi` `v0.6.0` | Comparison | vs `v0.5.0` |
+|---|---:|---:|---|---|
+| **Total wall time** | `8.98 s` (`8,189.8 ms` internal) | **`6.94 s`** (`6,893.9 ms` internal) | **1.29× faster** | **-34.6%** (from `10.61 s`) |
+| **Pool acquire + SELECT (100×)** | `1,899.5 ms` | **`1,889.9 ms`** | **1.01× faster** | -10.8% |
+| **`MERGE INTO` batch (500 rows)** | `117.1 ms` | **`72.3 ms`** | **1.62× faster** | -33.5% |
+| **32 KB `CLOB` insert + fetch (20×)** | `2,255.5 ms` | **`1,415.0 ms`** | **1.59× faster** | **3.23× faster** (from `4,573.6 ms`) |
+| **`SYS.ODCINUMBERLIST` (1,200×, 10×)** | `606.6 ms` | **`397.6 ms`** | **1.53× faster** | **2.15× faster** (from `856.2 ms`) |
+| **PL/SQL `OUT` + `RETURNING INTO` (50×)** | `2,848.6 ms` | **`2,603.1 ms`** | **1.09× faster** | RTT variance |
+| **Total CPU (user + sys)** | `1.06 s` (`0.94` + `0.12`) | **`0.31 s`** (`0.24` + `0.07`) | **3.42× less CPU** | -27.9% |
+| **Instructions retired** | `12.68 B` | **`3.06 B`** | **4.15× fewer** | -2.5% |
+| **CPU cycles elapsed** | `3.21 B` | **`0.83 B`** | **3.88× fewer** | -6.7% |
+| **Peak memory footprint** | `38.9 MB` (`40,764,064 B`) | **`14.7 MB`** (`15,385,344 B`) | **2.65× smaller** | tie |
+| **Max RSS** | `69.0 MB` (`72,351,744 B`) | **`34.8 MB`** (`36,536,320 B`) | **1.98× smaller** | -1.4% |
 
 ---
 

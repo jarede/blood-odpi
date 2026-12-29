@@ -56,9 +56,22 @@ It connects, pings, runs `SELECT 1 FROM DUAL`, reads `v$version`, and executes a
 
 ## Benchmarks
 
-Latest run: **`v0.5.0`** · **2026-12-29** · **Blood `0.0.26 (#26b18274)`** · **ODPI-C `v26.1.0`**
+Latest run: **`v0.6.0`** · **2026-12-29** · **Blood `0.0.26 (#26b18274)`** · **ODPI-C `v26.1.0`**
 
-Tested against **Oracle Database 19c ATP** (`sa-saopaulo-1`, 1-way TLS) using **Oracle Instant Client 23.26**, identical SQL, `fetchArraySize = 1000`, and **27,000 rows processed** per run (checksum `35015000` in both drivers):
+Tested against **Oracle Database 19c ATP** (`sa-saopaulo-1`, 1-way TLS) using **Oracle Instant Client 23.26**, identical SQL, `fetchArraySize = 1000`, and matching integrity checks across both drivers:
+
+### Extended Feature Benchmark (`v0.6.0`)
+
+| Metric | `python-oracledb 26.2.0` (thick) | `blood-odpi` (release) | Improvement |
+|---|---:|---:|---|
+| **Total wall time** | `8.98 s` | **`6.94 s`** | **1.29× faster** |
+| **32 KB `CLOB` round-trip (20×)** | `2,255.5 ms` | **`1,415.0 ms`** | **1.59× faster** |
+| **`SYS.ODCINUMBERLIST` (1,200×, 10×)** | `606.6 ms` | **`397.6 ms`** | **1.53× faster** |
+| **Total CPU (user + sys)** | `1.06 s` | **`0.31 s`** | **3.42× less CPU** |
+| **Instructions retired** | `12.68 B` | **`3.06 B`** | **4.15× fewer** |
+| **Peak memory footprint** | `38.9 MB` | **`14.7 MB`** | **2.65× less memory** |
+
+### Core Workload (`v0.5.0`, 27,000 rows, checksum `35015000`)
 
 | Metric | `python-oracledb 26.2.0` (thick) | `blood-odpi` (release) | Improvement |
 |---|---:|---:|---|
