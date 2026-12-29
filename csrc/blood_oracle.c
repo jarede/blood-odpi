@@ -155,7 +155,7 @@ int32_t blood_ora_context_create(
 
     dpiContextCreateParams params;
     memset(&params, 0, sizeof(params));
-    params.defaultDriverName = "blood-odpi : 0.7.0";
+    params.defaultDriverName = "blood-odpi : 0.8.0";
     if (lib_dir_c) {
         params.oracleClientLibDir = lib_dir_c;
     }
@@ -1319,6 +1319,25 @@ int32_t blood_ora_stmt_bind_timestamp_by_name(
     return rc < 0 ? -1 : 0;
 }
 
+static int format_interval_ds(const dpiIntervalDS *iv, char *buf, size_t buf_cap) {
+    if (!iv || !buf || buf_cap == 0) {
+        return 0;
+    }
+    int neg = (iv->days < 0 || iv->hours < 0 || iv->minutes < 0 ||
+               iv->seconds < 0 || iv->fseconds < 0);
+    int d = iv->days < 0 ? -iv->days : iv->days;
+    int h = iv->hours < 0 ? -iv->hours : iv->hours;
+    int m = iv->minutes < 0 ? -iv->minutes : iv->minutes;
+    int s = iv->seconds < 0 ? -iv->seconds : iv->seconds;
+    int f = iv->fseconds < 0 ? -iv->fseconds : iv->fseconds;
+    if (f > 0) {
+        return snprintf(buf, buf_cap, "%s%d %02d:%02d:%02d.%06d",
+                        neg ? "-" : "", d, h, m, s, f / 1000);
+    }
+    return snprintf(buf, buf_cap, "%s%d %02d:%02d:%02d",
+                    neg ? "-" : "", d, h, m, s);
+}
+
 int32_t blood_ora_stmt_define_as_str(
     uint64_t stmt, uint32_t col_pos, uint32_t max_bytes,
     uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
@@ -1334,6 +1353,115 @@ int32_t blood_ora_stmt_define_as_str(
         write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
         return -1;
     }
+    if (out_err_len) *out_err_len = 0;
+    return 0;
+}
+
+int32_t blood_ora_stmt_define_as_bytes(
+    uint64_t stmt, uint32_t col_pos, uint32_t max_bytes,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+) {
+    if (stmt == 0) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "stmt is NULL");
+        return -1;
+    }
+    blood_ora_stmt_t *wrap = (blood_ora_stmt_t *)(uintptr_t)stmt;
+    uint32_t sz = max_bytes > 0 ? max_bytes : 2000u;
+    if (dpiStmt_defineValue(wrap->dpi_stmt, col_pos, DPI_ORACLE_TYPE_RAW,
+                            DPI_NATIVE_TYPE_BYTES, sz, 1, NULL) < 0) {
+        write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+        return -1;
+    }
+    if (out_err_len) *out_err_len = 0;
+    return 0;
+}
+
+int32_t blood_ora_stmt_bind_interval_ds(
+    uint64_t stmt, uint32_t pos,
+    int32_t days, int32_t hours, int32_t minutes, int32_t seconds, int32_t fseconds,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+) {
+    if (stmt == 0) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "stmt is NULL");
+        return -1;
+    }
+    blood_ora_stmt_t *wrap = (blood_ora_stmt_t *)(uintptr_t)stmt;
+    dpiData data;
+    data.isNull = 0;
+    data.value.asIntervalDS.days = days;
+    data.value.asIntervalDS.hours = hours;
+    data.value.asIntervalDS.minutes = minutes;
+    data.value.asIntervalDS.seconds = seconds;
+    data.value.asIntervalDS.fseconds = fseconds;
+    if (dpiStmt_bindValueByPos(wrap->dpi_stmt, pos, DPI_NATIVE_TYPE_INTERVAL_DS, &data) < 0) {
+        write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+        return -1;
+    }
+    if (out_err_len) *out_err_len = 0;
+    return 0;
+}
+
+int32_t blood_ora_stmt_bind_interval_ds_by_name(
+    uint64_t stmt, const uint8_t *name, size_t name_len,
+    int32_t days, int32_t hours, int32_t minutes, int32_t seconds, int32_t fseconds,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+) {
+    if (stmt == 0 || !name) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "invalid argument to bind_interval_ds_by_name");
+        return -1;
+    }
+    normalize_bind_name(&name, &name_len);
+    blood_ora_stmt_t *wrap = (blood_ora_stmt_t *)(uintptr_t)stmt;
+    dpiData data;
+    data.isNull = 0;
+    data.value.asIntervalDS.days = days;
+    data.value.asIntervalDS.hours = hours;
+    data.value.asIntervalDS.minutes = minutes;
+    data.value.asIntervalDS.seconds = seconds;
+    data.value.asIntervalDS.fseconds = fseconds;
+    if (dpiStmt_bindValueByName(wrap->dpi_stmt, (const char *)name, (uint32_t)name_len,
+                                DPI_NATIVE_TYPE_INTERVAL_DS, &data) < 0) {
+        write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+        return -1;
+    }
+    if (out_err_len) *out_err_len = 0;
+    return 0;
+}
+
+int32_t blood_ora_stmt_get_interval_ds(
+    uint64_t stmt, uint32_t col_pos,
+    int32_t *out_is_null,
+    int32_t *out_days, int32_t *out_hours, int32_t *out_minutes,
+    int32_t *out_seconds, int32_t *out_fseconds,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+) {
+    if (stmt == 0 || !out_is_null) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "invalid argument to get_interval_ds");
+        return -1;
+    }
+    blood_ora_stmt_t *wrap = (blood_ora_stmt_t *)(uintptr_t)stmt;
+    dpiNativeTypeNum native_type;
+    dpiData *data = NULL;
+    if (dpiStmt_getQueryValue(wrap->dpi_stmt, col_pos, &native_type, &data) < 0) {
+        write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+        return -1;
+    }
+    if (data->isNull) {
+        *out_is_null = 1;
+        if (out_err_len) *out_err_len = 0;
+        return 0;
+    }
+    if (native_type != DPI_NATIVE_TYPE_INTERVAL_DS) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "column value is not an interval ds");
+        return -1;
+    }
+    *out_is_null = 0;
+    const dpiIntervalDS *iv = &data->value.asIntervalDS;
+    if (out_days) *out_days = iv->days;
+    if (out_hours) *out_hours = iv->hours;
+    if (out_minutes) *out_minutes = iv->minutes;
+    if (out_seconds) *out_seconds = iv->seconds;
+    if (out_fseconds) *out_fseconds = iv->fseconds;
     if (out_err_len) *out_err_len = 0;
     return 0;
 }
@@ -1621,6 +1749,12 @@ int32_t blood_ora_stmt_get_str(
         }
         case DPI_NATIVE_TYPE_TIMESTAMP: {
             int n = format_timestamp_iso(&data->value.asTimestamp, tmp, sizeof(tmp));
+            status = write_bytes_exact_or_resize(tmp, n > 0 ? (size_t)n : 0,
+                                                 val_buf, val_buf_len, out_len);
+            break;
+        }
+        case DPI_NATIVE_TYPE_INTERVAL_DS: {
+            int n = format_interval_ds(&data->value.asIntervalDS, tmp, sizeof(tmp));
             status = write_bytes_exact_or_resize(tmp, n > 0 ? (size_t)n : 0,
                                                  val_buf, val_buf_len, out_len);
             break;
@@ -2145,6 +2279,100 @@ int32_t blood_ora_var_new_cursor(
 ) {
     return var_create_impl(conn, DPI_ORACLE_TYPE_STMT, DPI_NATIVE_TYPE_STMT,
                            0, 0, out_var, err_buf, err_buf_len, out_err_len);
+}
+
+int32_t blood_ora_var_new_bytes(
+    uint64_t conn, uint32_t max_bytes, uint64_t *out_var,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+) {
+    uint32_t sz = max_bytes > 0 ? max_bytes : 256u;
+    return var_create_impl(conn, DPI_ORACLE_TYPE_RAW, DPI_NATIVE_TYPE_BYTES,
+                           sz, 1, out_var, err_buf, err_buf_len, out_err_len);
+}
+
+int32_t blood_ora_var_new_timestamp(
+    uint64_t conn, int32_t with_tz, uint64_t *out_var,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+) {
+    dpiOracleTypeNum ora_type = with_tz ? DPI_ORACLE_TYPE_TIMESTAMP_TZ : DPI_ORACLE_TYPE_TIMESTAMP;
+    return var_create_impl(conn, ora_type, DPI_NATIVE_TYPE_TIMESTAMP,
+                           0, 0, out_var, err_buf, err_buf_len, out_err_len);
+}
+
+int32_t blood_ora_var_set_bytes(
+    uint64_t var, const uint8_t *val, size_t val_len,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+) {
+    return blood_ora_var_set_str(var, val, val_len, err_buf, err_buf_len, out_err_len);
+}
+
+int32_t blood_ora_var_get_bytes(
+    uint64_t var, int32_t *out_is_null,
+    uint8_t *val_buf, size_t val_buf_len, uint64_t *out_len,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+) {
+    return blood_ora_var_get_str(var, out_is_null, val_buf, val_buf_len, out_len,
+                                 err_buf, err_buf_len, out_err_len);
+}
+
+int32_t blood_ora_var_set_timestamp(
+    uint64_t var,
+    int16_t year, uint8_t month, uint8_t day,
+    uint8_t hour, uint8_t minute, uint8_t second,
+    uint32_t fsecond, int8_t tz_hour, int8_t tz_minute,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+) {
+    if (var == 0) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "var is NULL");
+        return -1;
+    }
+    blood_ora_var_t *wrap = (blood_ora_var_t *)(uintptr_t)var;
+    dpiData *d = &wrap->dpi_data[0];
+    d->isNull = 0;
+    d->value.asTimestamp.year = year;
+    d->value.asTimestamp.month = month;
+    d->value.asTimestamp.day = day;
+    d->value.asTimestamp.hour = hour;
+    d->value.asTimestamp.minute = minute;
+    d->value.asTimestamp.second = second;
+    d->value.asTimestamp.fsecond = fsecond;
+    d->value.asTimestamp.tzHourOffset = tz_hour;
+    d->value.asTimestamp.tzMinuteOffset = tz_minute;
+    if (out_err_len) *out_err_len = 0;
+    return 0;
+}
+
+int32_t blood_ora_var_get_timestamp(
+    uint64_t var, int32_t *out_is_null,
+    int16_t *out_year, uint8_t *out_month, uint8_t *out_day,
+    uint8_t *out_hour, uint8_t *out_minute, uint8_t *out_second,
+    uint32_t *out_fsecond, int8_t *out_tz_hour, int8_t *out_tz_minute,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+) {
+    if (var == 0 || !out_is_null) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "invalid argument to var_get_timestamp");
+        return -1;
+    }
+    blood_ora_var_t *wrap = (blood_ora_var_t *)(uintptr_t)var;
+    dpiData *d = var_active_data(wrap);
+    if (d->isNull) {
+        *out_is_null = 1;
+        if (out_err_len) *out_err_len = 0;
+        return 0;
+    }
+    *out_is_null = 0;
+    const dpiTimestamp *ts = &d->value.asTimestamp;
+    if (out_year) *out_year = ts->year;
+    if (out_month) *out_month = ts->month;
+    if (out_day) *out_day = ts->day;
+    if (out_hour) *out_hour = ts->hour;
+    if (out_minute) *out_minute = ts->minute;
+    if (out_second) *out_second = ts->second;
+    if (out_fsecond) *out_fsecond = ts->fsecond;
+    if (out_tz_hour) *out_tz_hour = ts->tzHourOffset;
+    if (out_tz_minute) *out_tz_minute = ts->tzMinuteOffset;
+    if (out_err_len) *out_err_len = 0;
+    return 0;
 }
 
 int32_t blood_ora_var_set_i64(

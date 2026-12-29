@@ -412,6 +412,119 @@ pub fn run_live_tests(cfg: blood_odpi.Config) -> u8 needs { blood_odpi.OracleSys
     log_live("[live] concurrent pool stress (4x10=40 queries, sum=$actual_sum, busy=0): ok")
     log_live("[live] phase 6 PASSED")
 
+    // Phase 7 tests (v0.8.0): is_healthy, INTERVAL DS, define_as_bytes, Var bytes/ts, fetch_chunk
+    log_live("[live] starting phase 7 tests (v0.8.0)")
+    {
+        let c = pool.acquire()?
+        defer c.close()
+
+        // 1. Conn.is_healthy()
+        assert c.is_healthy()
+        log_live("[live] Conn.is_healthy: ok")
+
+        // 2. INTERVAL DAY TO SECOND bind/fetch/get_str
+        let iv_in = blood_odpi.OracleIntervalDS {
+            days: 2i32,
+            hours: 3i32,
+            minutes: 4i32,
+            seconds: 5i32,
+            fseconds: 123000000i32,
+        }
+        let siv = c.prepare("SELECT :1, :iv_named FROM DUAL")?
+        defer siv.close()
+        siv.bind_interval_ds(1u32, iv_in)?
+        siv.bind_interval_ds_by_name(":iv_named", iv_in)?
+        let _ = siv.execute()?
+        assert siv.fetch()?
+        if siv.get_interval_ds(1u32)? is .Some(iv_out) {
+            assert iv_out.days == 2i32
+            assert iv_out.hours == 3i32
+            assert iv_out.minutes == 4i32
+            assert iv_out.seconds == 5i32
+            assert iv_out.fseconds == 123000000i32
+            assert iv_out.to_iso_str() == "2 03:04:05.123000"
+        } else {
+            assert false
+        }
+        assert (siv.get_str(2u32)? ?? "") == "2 03:04:05.123000"
+        log_live("[live] OracleIntervalDS bind/fetch/get_str: ok")
+
+        // 3. Stmt.define_as_bytes on RAW column
+        let sraw = c.prepare("SELECT HEXTORAW('DEADBEEF') FROM DUAL")?
+        defer sraw.close()
+        let _ = sraw.execute()?
+        sraw.define_as_bytes(1u32, 16u32)?
+        assert sraw.fetch()?
+        if sraw.get_bytes(1u32)? is .Some(bs) {
+            assert bs.len() == 4u64
+            assert bs[0u64] == 0xDEu8
+            assert bs[1u64] == 0xADu8
+            assert bs[2u64] == 0xBEu8
+            assert bs[3u64] == 0xEFu8
+        } else {
+            assert false
+        }
+        log_live("[live] Stmt.define_as_bytes: ok")
+
+        // 4. Var bytes & timestamp OUT / IN OUT in PL/SQL
+        let v_bytes = c.new_var_bytes(64u32)?
+        defer v_bytes.close()
+        let raw_in: Vec<u8> = [0x01u8, 0x02u8, 0x03u8, 0xFFu8]
+        v_bytes.set_bytes(raw_in)?
+
+        let v_ts = c.new_var_timestamp(false)?
+        defer v_ts.close()
+        v_ts.set_timestamp(blood_odpi.OracleTimestamp {
+            year: 2026i16,
+            month: 12u8,
+            day: 29u8,
+            hour: 10u8,
+            minute: 30u8,
+            second: 45u8,
+            fsecond: 0u32,
+            tz_hour_offset: 0i8,
+            tz_minute_offset: 0i8,
+        })?
+
+        let pl7 = c.prepare("BEGIN :b := :b; :t := :t + 1; END;")?
+        defer pl7.close()
+        pl7.bind_var_by_name(":b", v_bytes)?
+        pl7.bind_var_by_name(":t", v_ts)?
+        let _ = pl7.execute()?
+        if v_bytes.get_bytes()? is .Some(bo) {
+            assert bo.len() == 4u64
+            assert bo[0u64] == 0x01u8
+            assert bo[3u64] == 0xFFu8
+        } else {
+            assert false
+        }
+        if v_ts.get_timestamp()? is .Some(to) {
+            assert to.year == 2026i16
+            assert to.month == 12u8
+            assert to.day == 30u8
+        } else {
+            assert false
+        }
+        log_live("[live] Var bytes & timestamp IN OUT: ok")
+
+        // 5. Stmt.fetch_chunk streaming 25 rows in chunks of 10 (10 + 10 + 5 + 0)
+        let sch = c.prepare("SELECT level AS id, 'row-' || level AS lbl FROM DUAL CONNECT BY level <= 25")?
+        defer sch.close()
+        let rch = sch.execute()?
+        let c1 = sch.fetch_chunk(10u64, rch.num_cols)?
+        let c2 = sch.fetch_chunk(10u64, rch.num_cols)?
+        let c3 = sch.fetch_chunk(10u64, rch.num_cols)?
+        let c4 = sch.fetch_chunk(10u64, rch.num_cols)?
+        assert c1.len() == 10u64
+        assert c2.len() == 10u64
+        assert c3.len() == 5u64
+        assert c4.len() == 0u64
+        assert (c1[0u64].get_str(1u64) ?? "") == "row-1"
+        assert (c3[4u64].get_str(1u64) ?? "") == "row-25"
+        log_live("[live] Stmt.fetch_chunk (10+10+5+0): ok")
+    }
+    log_live("[live] phase 7 PASSED")
+
     log_live("[live] ALL PHASES PASSED")
     0u8
 }

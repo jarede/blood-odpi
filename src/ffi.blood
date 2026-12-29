@@ -342,6 +342,55 @@ pub shareable extern service OracleSys {
     ) -> i32 = "blood_ora_stmt_define_as_str";
 
     @target(os: "linux", os: "macos")
+    pub fn stmt_define_as_bytes(
+        stmt: u64,
+        col_pos: u32,
+        max_bytes: u32,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_stmt_define_as_bytes";
+
+    @target(os: "linux", os: "macos")
+    pub fn stmt_bind_interval_ds(
+        stmt: u64,
+        pos: u32,
+        days: i32,
+        hours: i32,
+        minutes: i32,
+        seconds: i32,
+        fseconds: i32,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_stmt_bind_interval_ds";
+
+    @target(os: "linux", os: "macos")
+    pub fn stmt_bind_interval_ds_by_name(
+        stmt: u64,
+        name: [u8],
+        days: i32,
+        hours: i32,
+        minutes: i32,
+        seconds: i32,
+        fseconds: i32,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_stmt_bind_interval_ds_by_name";
+
+    @target(os: "linux", os: "macos")
+    pub fn stmt_get_interval_ds(
+        stmt: u64,
+        col_pos: u32,
+        mut out_is_null: i32,
+        mut out_days: i32,
+        mut out_hours: i32,
+        mut out_minutes: i32,
+        mut out_seconds: i32,
+        mut out_fseconds: i32,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_stmt_get_interval_ds";
+
+    @target(os: "linux", os: "macos")
     pub fn stmt_last_rowid(
         stmt: u64,
         mut out_has_rowid: i32,
@@ -578,6 +627,75 @@ pub shareable extern service OracleSys {
         mut err_buf: [u8],
         mut out_err_len: u64,
     ) -> i32 = "blood_ora_var_new_cursor";
+
+    @target(os: "linux", os: "macos")
+    pub fn var_new_bytes(
+        conn: u64,
+        max_bytes: u32,
+        mut out_var: u64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_var_new_bytes";
+
+    @target(os: "linux", os: "macos")
+    pub fn var_new_timestamp(
+        conn: u64,
+        with_tz: i32,
+        mut out_var: u64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_var_new_timestamp";
+
+    @target(os: "linux", os: "macos")
+    pub fn var_set_bytes(
+        var: u64,
+        val: [u8],
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_var_set_bytes";
+
+    @target(os: "linux", os: "macos")
+    pub fn var_get_bytes(
+        var: u64,
+        mut out_is_null: i32,
+        mut val_buf: [u8],
+        mut out_len: u64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_var_get_bytes";
+
+    @target(os: "linux", os: "macos")
+    pub fn var_set_timestamp(
+        var: u64,
+        year: i16,
+        month: u8,
+        day: u8,
+        hour: u8,
+        minute: u8,
+        second: u8,
+        fsecond: u32,
+        tz_hour: i8,
+        tz_minute: i8,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_var_set_timestamp";
+
+    @target(os: "linux", os: "macos")
+    pub fn var_get_timestamp(
+        var: u64,
+        mut out_is_null: i32,
+        mut out_year: i16,
+        mut out_month: u8,
+        mut out_day: u8,
+        mut out_hour: u8,
+        mut out_minute: u8,
+        mut out_second: u8,
+        mut out_fsecond: u32,
+        mut out_tz_hour: i8,
+        mut out_tz_minute: i8,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_var_get_timestamp";
 
     @target(os: "linux", os: "macos")
     pub fn var_set_i64(

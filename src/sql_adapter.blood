@@ -90,6 +90,24 @@ priv fn fetch_row(stmt: Stmt, cols: Vec<str>) -> Row needs { OracleSys } fails {
     Row { columns: cols.clone(), values: vals }
 }
 
+pub fn Stmt.fetch_chunk(stmt: Stmt, max_rows: u64, num_cols: u32) -> Vec<Row> needs { OracleSys } fails { OracleError } {
+    let rows: Vec<Row> = Vec.with_capacity(max_rows)
+    if max_rows == 0u64 || num_cols == 0u32 {
+        return rows
+    }
+    let cols: Vec<str> = Vec.with_capacity(num_cols.to_u64())
+    for c in 1u32..(num_cols + 1u32) {
+        cols.push(stmt.col_name(c)?)
+    }
+    for _ in 0u64..max_rows {
+        if !stmt.fetch()? {
+            break
+        }
+        rows.push(fetch_row(stmt, cols)?)
+    }
+    rows
+}
+
 pub fn pool_query_all(pool: Pool, sql: str, params: Vec<SqlValue>) -> Vec<Row> needs { OracleSys } fails { OracleError } {
     let conn = pool.acquire()?
     defer conn.close()

@@ -1,0 +1,206 @@
+namespace inventory_service
+
+priv fn lookup_env_entry(entries: Vec<(str, str)>, key: str) -> Option<str> {
+    for (k, v) in entries {
+        if k == key {
+            return .Some(v.clone())
+        }
+    }
+    .None
+}
+
+priv fn load_dotenv(path: str) -> Vec<(str, str)> needs { std.sys.Fs } {
+    let out: Vec<(str, str)> = Vec.new()
+    let text = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        _ => return out,
+    }
+    for line in text.split("\n") {
+        if blood_odpi.parse_env_line(line) is .Some(pair) {
+            out.push(pair)
+        }
+    }
+    out
+}
+
+priv fn resolve_var(name: str, dotenv: Vec<(str, str)>) -> Option<str> needs { std.sys.Env } {
+    if std.sys.Env.var(name) is .Some(v) {
+        if v.len() > 0u64 {
+            return .Some(v)
+        }
+    }
+    lookup_env_entry(dotenv, name)
+}
+
+priv fn println(msg: str) needs { std.sys.Stdio } {
+    try {
+        let _ = std.sys.Stdio.write_out("$msg\n")?
+    } catch {
+        _ => (),
+    }
+}
+
+priv fn drop_table_quiet(conn: blood_odpi.Conn, tbl: str) needs { blood_odpi.OracleSys } {
+    try {
+        let _ = conn.exec_dml("DROP TABLE $tbl PURGE")?
+    } catch {
+        _ => (),
+    }
+}
+
+priv fn run_demo(
+    pool: blood_odpi.Pool,
+    tbl: str,
+) needs { blood_odpi.OracleSys, blood_odpi.OracleObserver, blood_odpi.SqlDb, std.sys.Stdio } fails { blood_odpi.OracleError } {
+    let conn = pool.acquire()?
+    defer conn.close()
+    conn.set_module("inventory-service")?
+    conn.set_action("demo")?
+
+    drop_table_quiet(conn, tbl)
+    let _ = conn.exec_dml(
+        "CREATE TABLE $tbl (id NUMBER PRIMARY KEY, sku VARCHAR2(64), qty NUMBER, notes CLOB, restock_eta TIMESTAMP, lead_time INTERVAL DAY TO SECOND)",
+    )?
+    defer drop_table_quiet(conn, tbl)
+
+    // 1. Bulk MERGE INTO upsert (25 items)
+    let ids: Vec<i64> = Vec.with_capacity(25u64)
+    let skus: Vec<str> = Vec.with_capacity(25u64)
+    let qtys: Vec<i64> = Vec.with_capacity(25u64)
+    for i in 1u64..26u64 {
+        ids.push(i.to_i64())
+        skus.push("ITEM-$i".clone())
+        qtys.push((i * 10u64).to_i64())
+    }
+    let mstmt = conn.prepare(
+        "MERGE INTO $tbl t USING (SELECT :1 AS id, :2 AS sku, :3 AS qty FROM DUAL) s ON (t.id = s.id) WHEN MATCHED THEN UPDATE SET t.sku = s.sku, t.qty = s.qty WHEN NOT MATCHED THEN INSERT (id, sku, qty) VALUES (s.id, s.sku, s.qty)",
+    )?
+    defer mstmt.close()
+    mstmt.bind_i64_array(1u32, ids)?
+    mstmt.bind_str_array(2u32, skus)?
+    mstmt.bind_i64_array(3u32, qtys)?
+    let _ = mstmt.execute_many(25u32)?
+    conn.commit()?
+    println("[example] MERGE INTO 25 items: ok")
+
+    // 2. CLOB + TIMESTAMP + INTERVAL DAY TO SECOND round-trip (observed)
+    let upd = conn.prepare(
+        "UPDATE $tbl SET notes = :n, restock_eta = :ts, lead_time = :lt WHERE id = :id",
+    )?
+    defer upd.close()
+    upd.bind_clob_by_name(":n", "priority replenishment batch")?
+    upd.bind_timestamp_by_name(":ts", blood_odpi.OracleTimestamp {
+        year: 2027i16,
+        month: 1u8,
+        day: 15u8,
+        hour: 9u8,
+        minute: 0u8,
+        second: 0u8,
+        fsecond: 0u32,
+        tz_hour_offset: 0i8,
+        tz_minute_offset: 0i8,
+    }, false)?
+    upd.bind_interval_ds_by_name(":lt", blood_odpi.OracleIntervalDS {
+        days: 3i32,
+        hours: 12i32,
+        minutes: 0i32,
+        seconds: 0i32,
+        fseconds: 0i32,
+    })?
+    upd.bind_i64_by_name(":id", 1i64)?
+    let _ = upd.execute_observed("UPDATE $tbl SET notes/restock_eta/lead_time WHERE id = :id")?
+    conn.commit()?
+
+    // 3. SYS.ODCINUMBERLIST filtered lookup
+    let filter_ids: Vec<i64> = [1i64, 5i64, 10i64, 25i64]
+    let cq = conn.prepare("SELECT COUNT(*) FROM $tbl WHERE id IN (SELECT COLUMN_VALUE FROM TABLE(:1))")?
+    defer cq.close()
+    cq.bind_i64_collection(1u32, "SYS.ODCINUMBERLIST", filter_ids)?
+    let _ = cq.execute()?
+    assert cq.fetch()?
+    let found_cnt = cq.get_i64(1u32)? ?? 0i64
+    assert found_cnt == 4i64
+    println("[example] SYS.ODCINUMBERLIST lookup ($found_cnt items): ok")
+
+    // 4. PL/SQL OUT + RETURNING INTO + SYS_REFCURSOR
+    let out_total = conn.new_var_i64()?
+    defer out_total.close()
+    let cur_var = conn.new_var_cursor()?
+    defer cur_var.close()
+    let pl = conn.prepare("BEGIN SELECT SUM(qty) INTO :tot FROM $tbl; OPEN :rc FOR SELECT id, sku, qty FROM $tbl ORDER BY id; END;")?
+    defer pl.close()
+    pl.bind_var_by_name(":tot", out_total)?
+    pl.bind_var_by_name(":rc", cur_var)?
+    let _ = pl.execute()?
+    let total_qty = out_total.get_i64()? ?? 0i64
+    assert total_qty == 3250i64
+
+    // 5. Bounded chunked streaming over SYS_REFCURSOR via fetch_chunk
+    if cur_var.get_cursor()? is .Some(rc) {
+        defer rc.close()
+        let streamed = 0u64
+        while true {
+            let chunk = rc.fetch_chunk(10u64, 3u32)?
+            if chunk.len() == 0u64 {
+                break
+            }
+            streamed = streamed + chunk.len()
+        }
+        assert streamed == 25u64
+        println("[example] SYS_REFCURSOR fetch_chunk streamed=$streamed total_qty=$total_qty: ok")
+    } else {
+        assert false
+    }
+
+    // 6. SqlDb.OraclePool layer query
+    let params: Vec<blood_odpi.SqlValue> = [.Int(1i64)]
+    if blood_odpi.SqlDb.query_one("SELECT sku, lead_time FROM $tbl WHERE id = :1", params)? is .Some(row) {
+        let sku = row.get_str(0u64) ?? ""
+        let lt = row.get_str(1u64) ?? ""
+        println("[example] SqlDb row sku=$sku lead_time=$lt: ok")
+    } else {
+        assert false
+    }
+
+    println("[example] inventory_service demo PASSED")
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    provide { blood_odpi.OracleSys } {
+        provide { blood_odpi.OracleObserver.StderrLog } {
+            try {
+                let dotenv = load_dotenv(".env")
+                let cfg = blood_odpi.Config {
+                    user: resolve_var("ORACLE_USER", dotenv) ?? {
+                        std.sys.Stdio.eprintln("Missing ORACLE_USER")
+                        return 2u8
+                    },
+                    password: resolve_var("ORACLE_PASSWORD", dotenv) ?? {
+                        std.sys.Stdio.eprintln("Missing ORACLE_PASSWORD")
+                        return 2u8
+                    },
+                    connect_string: resolve_var("ORACLE_CONNECT_STRING", dotenv) ?? {
+                        std.sys.Stdio.eprintln("Missing ORACLE_CONNECT_STRING")
+                        return 2u8
+                    },
+                    client_lib_dir: resolve_var("ORACLE_CLIENT_LIB_DIR", dotenv) ?? "",
+                }
+                let ctx = blood_odpi.Context.create(cfg.client_lib_dir)?
+                defer ctx.close()
+                let pcfg = blood_odpi.PoolConfig.from_config(cfg)
+                let pool = ctx.create_pool(pcfg)?
+                defer pool.close()
+                provide { blood_odpi.SqlDb.OraclePool(pool) } {
+                    run_demo(pool, "ex_inv_items")?
+                }
+                0u8
+            } catch {
+                err => {
+                    std.sys.Stdio.eprintln("error: ${err.format()}")
+                    1u8
+                },
+            }
+        }
+    }
+}

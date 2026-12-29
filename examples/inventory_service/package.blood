@@ -1,0 +1,12 @@
+Package {
+    name: "inventory_service"
+    version: "0.8.0"
+    entry: "inventory_service.main"
+    deps: [
+        Dep {
+            name: "blood_odpi"
+            source: .Path { path: "../.." }
+            allow_ffi: true
+        }
+    ]
+}

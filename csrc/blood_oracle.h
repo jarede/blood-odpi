@@ -375,6 +375,56 @@ int32_t blood_ora_stmt_define_as_str(
     uint64_t *out_err_len
 );
 
+int32_t blood_ora_stmt_define_as_bytes(
+    uint64_t stmt,
+    uint32_t col_pos,
+    uint32_t max_bytes,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_bind_interval_ds(
+    uint64_t stmt,
+    uint32_t pos,
+    int32_t days,
+    int32_t hours,
+    int32_t minutes,
+    int32_t seconds,
+    int32_t fseconds,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_bind_interval_ds_by_name(
+    uint64_t stmt,
+    const uint8_t *name,
+    size_t name_len,
+    int32_t days,
+    int32_t hours,
+    int32_t minutes,
+    int32_t seconds,
+    int32_t fseconds,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_get_interval_ds(
+    uint64_t stmt,
+    uint32_t col_pos,
+    int32_t *out_is_null,
+    int32_t *out_days,
+    int32_t *out_hours,
+    int32_t *out_minutes,
+    int32_t *out_seconds,
+    int32_t *out_fseconds,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
 int32_t blood_ora_stmt_last_rowid(
     uint64_t stmt,
     int32_t *out_has_rowid,
@@ -610,6 +660,43 @@ int32_t blood_ora_var_new_str(
 
 int32_t blood_ora_var_new_cursor(
     uint64_t conn, uint64_t *out_var,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+);
+
+int32_t blood_ora_var_new_bytes(
+    uint64_t conn, uint32_t max_bytes, uint64_t *out_var,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+);
+
+int32_t blood_ora_var_new_timestamp(
+    uint64_t conn, int32_t with_tz, uint64_t *out_var,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+);
+
+int32_t blood_ora_var_set_bytes(
+    uint64_t var, const uint8_t *val, size_t val_len,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+);
+
+int32_t blood_ora_var_get_bytes(
+    uint64_t var, int32_t *out_is_null,
+    uint8_t *val_buf, size_t val_buf_len, uint64_t *out_len,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+);
+
+int32_t blood_ora_var_set_timestamp(
+    uint64_t var,
+    int16_t year, uint8_t month, uint8_t day,
+    uint8_t hour, uint8_t minute, uint8_t second,
+    uint32_t fsecond, int8_t tz_hour, int8_t tz_minute,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+);
+
+int32_t blood_ora_var_get_timestamp(
+    uint64_t var, int32_t *out_is_null,
+    int16_t *out_year, uint8_t *out_month, uint8_t *out_day,
+    uint8_t *out_hour, uint8_t *out_minute, uint8_t *out_second,
+    uint32_t *out_fsecond, int8_t *out_tz_hour, int8_t *out_tz_minute,
     uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
 );
 

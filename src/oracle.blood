@@ -199,6 +199,31 @@ pub fn OracleTimestamp.to_iso8601(ts: OracleTimestamp) -> str {
 }
 
 @derive(std.Eq, std.Show)
+pub struct OracleIntervalDS {
+    pub days: i32,
+    pub hours: i32,
+    pub minutes: i32,
+    pub seconds: i32,
+    pub fseconds: i32,
+}
+
+pub fn OracleIntervalDS.to_iso_str(iv: OracleIntervalDS) -> str {
+    let neg = iv.days < 0i32 || iv.hours < 0i32 || iv.minutes < 0i32 || iv.seconds < 0i32 || iv.fseconds < 0i32
+    let sign = if neg { "-" } else { "" }
+    let d = if iv.days < 0i32 { (-iv.days).to_u64() } else { iv.days.to_u64() }
+    let h = if iv.hours < 0i32 { (-iv.hours).to_u64() } else { iv.hours.to_u64() }
+    let m = if iv.minutes < 0i32 { (-iv.minutes).to_u64() } else { iv.minutes.to_u64() }
+    let s = if iv.seconds < 0i32 { (-iv.seconds).to_u64() } else { iv.seconds.to_u64() }
+    let f = if iv.fseconds < 0i32 { (-iv.fseconds).to_u64() } else { iv.fseconds.to_u64() }
+    let base = "$sign$d ${pad2(h)}:${pad2(m)}:${pad2(s)}"
+    if f > 0u64 {
+        "$base.${pad6(f / 1000u64)}"
+    } else {
+        base
+    }
+}
+
+@derive(std.Eq, std.Show)
 pub struct ColInfo {
     pub name: str,
     pub oracle_type: u32,
@@ -508,6 +533,12 @@ pub fn Conn.init_session(conn: Conn, stmts: [str]) needs { OracleSys } fails { O
     }
 }
 
+pub fn Conn.is_healthy(conn: Conn) -> bool needs { OracleSys } {
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    OracleSys.conn_ping(conn.raw, mut err_buf, mut err_len) == 0i32
+}
+
 pub fn Conn.exec_dml(conn: Conn, sql: str) -> u64 needs { OracleSys } fails { OracleError } {
     let stmt = conn.prepare(sql)?
     defer stmt.close()
@@ -727,6 +758,214 @@ pub fn Stmt.define_as_str(stmt: Stmt, col_pos: u32, max_bytes: u32) needs { Orac
     if rc != 0i32 {
         fail make_err("stmt_define_as_str", err_buf, err_len)
     }
+}
+
+pub fn Stmt.define_as_bytes(stmt: Stmt, col_pos: u32, max_bytes: u32) needs { OracleSys } fails { OracleError } {
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.stmt_define_as_bytes(stmt.raw, col_pos, max_bytes, mut err_buf, mut err_len)
+    if rc != 0i32 {
+        fail make_err("stmt_define_as_bytes", err_buf, err_len)
+    }
+}
+
+pub fn Stmt.bind_interval_ds(stmt: Stmt, pos: u32, iv: OracleIntervalDS) needs { OracleSys } fails { OracleError } {
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.stmt_bind_interval_ds(
+        stmt.raw,
+        pos,
+        iv.days,
+        iv.hours,
+        iv.minutes,
+        iv.seconds,
+        iv.fseconds,
+        mut err_buf,
+        mut err_len,
+    )
+    if rc != 0i32 {
+        fail make_err("stmt_bind_interval_ds", err_buf, err_len)
+    }
+}
+
+pub fn Stmt.bind_interval_ds_by_name(stmt: Stmt, name: str, iv: OracleIntervalDS) needs { OracleSys } fails { OracleError } {
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let name_bytes = std.bytes.of_str(name)
+    let rc = OracleSys.stmt_bind_interval_ds_by_name(
+        stmt.raw,
+        name_bytes,
+        iv.days,
+        iv.hours,
+        iv.minutes,
+        iv.seconds,
+        iv.fseconds,
+        mut err_buf,
+        mut err_len,
+    )
+    if rc != 0i32 {
+        fail make_err("stmt_bind_interval_ds_by_name", err_buf, err_len)
+    }
+}
+
+pub fn Stmt.get_interval_ds(stmt: Stmt, col_pos: u32) -> Option<OracleIntervalDS> needs { OracleSys } fails { OracleError } {
+    let is_null: i32 = 0i32
+    let days: i32 = 0i32
+    let hours: i32 = 0i32
+    let minutes: i32 = 0i32
+    let seconds: i32 = 0i32
+    let fseconds: i32 = 0i32
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.stmt_get_interval_ds(
+        stmt.raw,
+        col_pos,
+        mut is_null,
+        mut days,
+        mut hours,
+        mut minutes,
+        mut seconds,
+        mut fseconds,
+        mut err_buf,
+        mut err_len,
+    )
+    if rc != 0i32 {
+        fail make_err("stmt_get_interval_ds", err_buf, err_len)
+    }
+    if is_null != 0i32 {
+        return .None
+    }
+    .Some(OracleIntervalDS { days, hours, minutes, seconds, fseconds })
+}
+
+pub fn Conn.new_var_bytes(conn: Conn, max_bytes: u32) -> Var needs { OracleSys } fails { OracleError } {
+    let out_var: u64 = 0u64
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.var_new_bytes(conn.raw, max_bytes, mut out_var, mut err_buf, mut err_len)
+    if rc != 0i32 || out_var == 0u64 {
+        fail make_err("var_new_bytes", err_buf, err_len)
+    }
+    Var { raw: out_var }
+}
+
+pub fn Conn.new_var_timestamp(conn: Conn, with_tz: bool) -> Var needs { OracleSys } fails { OracleError } {
+    let out_var: u64 = 0u64
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let wtz: i32 = if with_tz { 1i32 } else { 0i32 }
+    let rc = OracleSys.var_new_timestamp(conn.raw, wtz, mut out_var, mut err_buf, mut err_len)
+    if rc != 0i32 || out_var == 0u64 {
+        fail make_err("var_new_timestamp", err_buf, err_len)
+    }
+    Var { raw: out_var }
+}
+
+pub fn Var.set_bytes(v: Var, val: [u8]) needs { OracleSys } fails { OracleError } {
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.var_set_bytes(v.raw, val, mut err_buf, mut err_len)
+    if rc != 0i32 {
+        fail make_err("var_set_bytes", err_buf, err_len)
+    }
+}
+
+pub fn Var.get_bytes(v: Var) -> Option<Vec<u8>> needs { OracleSys } fails { OracleError } {
+    let is_null: i32 = 0i32
+    let out_len: u64 = 0u64
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let stack_buf = [0u8; 4096]
+    let rc = OracleSys.var_get_bytes(v.raw, mut is_null, mut stack_buf, mut out_len, mut err_buf, mut err_len)
+    if rc < 0i32 {
+        fail make_err("var_get_bytes", err_buf, err_len)
+    }
+    if is_null != 0i32 {
+        return .None
+    }
+    if rc == 0i32 {
+        let out = Vec.with_capacity(out_len)
+        for i in 0u64..out_len {
+            out.push(stack_buf[i])
+        }
+        return .Some(out)
+    }
+    let dyn_buf = Vec.filled(out_len, 0u8)
+    let out_len2: u64 = 0u64
+    let rc2 = OracleSys.var_get_bytes(v.raw, mut is_null, mut dyn_buf.items.slice_mut(0u64, out_len), mut out_len2, mut err_buf, mut err_len)
+    if rc2 != 0i32 {
+        fail make_err("var_get_bytes", err_buf, err_len)
+    }
+    if is_null != 0i32 {
+        return .None
+    }
+    .Some(dyn_buf.slice(0u64, out_len2))
+}
+
+pub fn Var.set_timestamp(v: Var, ts: OracleTimestamp) needs { OracleSys } fails { OracleError } {
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.var_set_timestamp(
+        v.raw,
+        ts.year,
+        ts.month,
+        ts.day,
+        ts.hour,
+        ts.minute,
+        ts.second,
+        ts.fsecond,
+        ts.tz_hour_offset,
+        ts.tz_minute_offset,
+        mut err_buf,
+        mut err_len,
+    )
+    if rc != 0i32 {
+        fail make_err("var_set_timestamp", err_buf, err_len)
+    }
+}
+
+pub fn Var.get_timestamp(v: Var) -> Option<OracleTimestamp> needs { OracleSys } fails { OracleError } {
+    let is_null: i32 = 0i32
+    let year: i16 = 0i16
+    let month: u8 = 0u8
+    let day: u8 = 0u8
+    let hour: u8 = 0u8
+    let minute: u8 = 0u8
+    let second: u8 = 0u8
+    let fsecond: u32 = 0u32
+    let tz_hour_offset: i8 = 0i8
+    let tz_minute_offset: i8 = 0i8
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.var_get_timestamp(
+        v.raw,
+        mut is_null,
+        mut year,
+        mut month,
+        mut day,
+        mut hour,
+        mut minute,
+        mut second,
+        mut fsecond,
+        mut tz_hour_offset,
+        mut tz_minute_offset,
+        mut err_buf,
+        mut err_len,
+    )
+    if rc != 0i32 {
+        fail make_err("var_get_timestamp", err_buf, err_len)
+    }
+    if is_null != 0i32 {
+        return .None
+    }
+    .Some(OracleTimestamp { year, month, day, hour, minute, second, fsecond, tz_hour_offset, tz_minute_offset })
+}
+
+test "OracleIntervalDS formatting" {
+    let iv = OracleIntervalDS { days: 2i32, hours: 3i32, minutes: 4i32, seconds: 5i32, fseconds: 123000000i32 }
+    assert iv.to_iso_str() == "2 03:04:05.123000"
+    let iv2 = OracleIntervalDS { days: -1i32, hours: -2i32, minutes: 0i32, seconds: -9i32, fseconds: 0i32 }
+    assert iv2.to_iso_str() == "-1 02:00:09"
 }
 
 pub fn Stmt.last_rowid(stmt: Stmt) -> Option<str> needs { OracleSys } fails { OracleError } {
