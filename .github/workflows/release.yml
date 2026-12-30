@@ -1,0 +1,55 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to publish (e.g. v0.9.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          fetch-depth: 0
+
+      - name: Verify version matches tag
+        run: |
+          TAG="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
+          VERSION="${TAG#v}"
+          grep -q "version: \"${VERSION}\"" package.blood
+          grep -q "blood-odpi : ${VERSION}" csrc/blood_oracle.c
+
+      - name: Compile C shim and vendored ODPI-C
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter \
+            -Ivendor/odpi/include -Ivendor/odpi/src -Icsrc \
+            -c csrc/blood_oracle.c -o /tmp/blood_oracle.o
+          cc -std=c11 -O2 -Wno-unused-parameter \
+            -Ivendor/odpi/include -Ivendor/odpi/src \
+            -c vendor/odpi/embed/dpi.c -o /tmp/dpi.o
+
+      - name: Repository hygiene checks
+        run: |
+          ! git ls-files | grep -E '(^|/)\.env$|wallet/'
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists."
+          else
+            gh release create "$TAG" --title "$TAG" --generate-notes
+          fi
