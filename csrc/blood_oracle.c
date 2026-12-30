@@ -1,6 +1,10 @@
 #define _POSIX_C_SOURCE 200809L
 #include "blood_oracle.h"
 
+#include <ctype.h>
+#include <errno.h>
+#include <limits.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -38,6 +42,7 @@ typedef struct {
 
 static _Thread_local int32_t g_last_ora_code = 0;
 static _Thread_local int32_t g_last_is_recoverable = 0;
+static _Thread_local uint32_t g_last_err_offset = 0;
 
 int32_t blood_ora_last_err_code(void) {
     return g_last_ora_code;
@@ -45,6 +50,10 @@ int32_t blood_ora_last_err_code(void) {
 
 int32_t blood_ora_last_err_recoverable(void) {
     return g_last_is_recoverable;
+}
+
+uint32_t blood_ora_last_err_offset(void) {
+    return g_last_err_offset;
 }
 
 static void write_bytes_out(
@@ -78,6 +87,7 @@ static void write_err_msg(
 ) {
     g_last_ora_code = 0;
     g_last_is_recoverable = 0;
+    g_last_err_offset = 0;
     if (!msg) {
         write_bytes_out("", 0, err_buf, err_buf_len, out_err_len);
         return;
@@ -99,6 +109,7 @@ static void write_dpi_error(
     dpiContext_getError(dpi_ctx, &info);
     g_last_ora_code = info.code;
     g_last_is_recoverable = info.isRecoverable ? 1 : 0;
+    g_last_err_offset = info.offset;
     if (info.message && info.messageLength > 0) {
         write_bytes_out(info.message, info.messageLength, err_buf, err_buf_len, out_err_len);
     } else {
@@ -155,7 +166,7 @@ int32_t blood_ora_context_create(
 
     dpiContextCreateParams params;
     memset(&params, 0, sizeof(params));
-    params.defaultDriverName = "blood-odpi : 0.8.1";
+    params.defaultDriverName = "blood-odpi : 0.9.0";
     if (lib_dir_c) {
         params.oracleClientLibDir = lib_dir_c;
     }
@@ -169,12 +180,14 @@ int32_t blood_ora_context_create(
     if (rc < 0) {
         g_last_ora_code = info.code;
         g_last_is_recoverable = info.isRecoverable ? 1 : 0;
+        g_last_err_offset = info.offset;
         if (info.message && info.messageLength > 0) {
             write_bytes_out(info.message, info.messageLength, err_buf, err_buf_len, out_err_len);
         } else {
             write_err_msg(err_buf, err_buf_len, out_err_len, "dpiContext_createWithParams failed");
             g_last_ora_code = info.code;
             g_last_is_recoverable = info.isRecoverable ? 1 : 0;
+            g_last_err_offset = info.offset;
         }
         free(wrap);
         return -1;
@@ -1584,30 +1597,33 @@ int32_t blood_ora_stmt_execute_mode(
         write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
         return -1;
     }
-    for (uint32_t col = 1; col <= num_cols; col++) {
-        dpiQueryInfo qinfo;
-        if (dpiStmt_getQueryInfo(wrap->dpi_stmt, col, &qinfo) < 0) {
-            write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
-            return -1;
-        }
-        dpiOracleTypeNum t = qinfo.typeInfo.oracleTypeNum;
-        if (t == DPI_ORACLE_TYPE_CLOB) {
-            if (dpiStmt_defineValue(wrap->dpi_stmt, col, DPI_ORACLE_TYPE_LONG_VARCHAR,
-                                    DPI_NATIVE_TYPE_BYTES, 0, 0, NULL) < 0) {
+    int parse_or_describe = (mode_flags & (DPI_MODE_EXEC_PARSE_ONLY | DPI_MODE_EXEC_DESCRIBE_ONLY)) != 0;
+    if (!parse_or_describe) {
+        for (uint32_t col = 1; col <= num_cols; col++) {
+            dpiQueryInfo qinfo;
+            if (dpiStmt_getQueryInfo(wrap->dpi_stmt, col, &qinfo) < 0) {
                 write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
                 return -1;
             }
-        } else if (t == DPI_ORACLE_TYPE_NCLOB) {
-            if (dpiStmt_defineValue(wrap->dpi_stmt, col, DPI_ORACLE_TYPE_LONG_NVARCHAR,
-                                    DPI_NATIVE_TYPE_BYTES, 0, 0, NULL) < 0) {
-                write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
-                return -1;
-            }
-        } else if (t == DPI_ORACLE_TYPE_BLOB) {
-            if (dpiStmt_defineValue(wrap->dpi_stmt, col, DPI_ORACLE_TYPE_LONG_RAW,
-                                    DPI_NATIVE_TYPE_BYTES, 0, 0, NULL) < 0) {
-                write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
-                return -1;
+            dpiOracleTypeNum t = qinfo.typeInfo.oracleTypeNum;
+            if (t == DPI_ORACLE_TYPE_CLOB) {
+                if (dpiStmt_defineValue(wrap->dpi_stmt, col, DPI_ORACLE_TYPE_LONG_VARCHAR,
+                                        DPI_NATIVE_TYPE_BYTES, 0, 0, NULL) < 0) {
+                    write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+                    return -1;
+                }
+            } else if (t == DPI_ORACLE_TYPE_NCLOB) {
+                if (dpiStmt_defineValue(wrap->dpi_stmt, col, DPI_ORACLE_TYPE_LONG_NVARCHAR,
+                                        DPI_NATIVE_TYPE_BYTES, 0, 0, NULL) < 0) {
+                    write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+                    return -1;
+                }
+            } else if (t == DPI_ORACLE_TYPE_BLOB) {
+                if (dpiStmt_defineValue(wrap->dpi_stmt, col, DPI_ORACLE_TYPE_LONG_RAW,
+                                        DPI_NATIVE_TYPE_BYTES, 0, 0, NULL) < 0) {
+                    write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+                    return -1;
+                }
             }
         }
     }
@@ -1615,12 +1631,16 @@ int32_t blood_ora_stmt_execute_mode(
         *out_num_cols = num_cols;
     }
     if (out_rows_affected) {
-        uint64_t row_count = 0;
-        if (dpiStmt_getRowCount(wrap->dpi_stmt, &row_count) < 0) {
-            write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
-            return -1;
+        if (parse_or_describe) {
+            *out_rows_affected = 0;
+        } else {
+            uint64_t row_count = 0;
+            if (dpiStmt_getRowCount(wrap->dpi_stmt, &row_count) < 0) {
+                write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+                return -1;
+            }
+            *out_rows_affected = row_count;
         }
-        *out_rows_affected = row_count;
     }
     if (out_err_len) {
         *out_err_len = 0;
@@ -1913,18 +1933,46 @@ int32_t blood_ora_stmt_get_i64(
     if (native_type == DPI_NATIVE_TYPE_INT64) {
         *out_val = data->value.asInt64;
     } else if (native_type == DPI_NATIVE_TYPE_UINT64) {
+        if (data->value.asUint64 > (uint64_t)INT64_MAX) {
+            write_err_msg(err_buf, err_buf_len, out_err_len, "integer overflow converting u64 to i64");
+            return -1;
+        }
         *out_val = (int64_t)data->value.asUint64;
     } else if (native_type == DPI_NATIVE_TYPE_DOUBLE) {
-        *out_val = (int64_t)data->value.asDouble;
+        double d = data->value.asDouble;
+        if (!isfinite(d)) {
+            write_err_msg(err_buf, err_buf_len, out_err_len, "column value is not a finite integer");
+            return -1;
+        }
+        if (trunc(d) != d) {
+            write_err_msg(err_buf, err_buf_len, out_err_len, "column value has fractional part and cannot be converted to i64");
+            return -1;
+        }
+        if (d < -9223372036854775808.0 || d >= 9223372036854775808.0) {
+            write_err_msg(err_buf, err_buf_len, out_err_len, "column value overflows i64");
+            return -1;
+        }
+        *out_val = (int64_t)d;
     } else if (native_type == DPI_NATIVE_TYPE_BYTES && data->value.asBytes.ptr) {
         char buf[64];
         size_t n = data->value.asBytes.length;
         if (n >= sizeof(buf)) {
-            n = sizeof(buf) - 1;
+            write_err_msg(err_buf, err_buf_len, out_err_len, "column value too long for i64");
+            return -1;
         }
         memcpy(buf, data->value.asBytes.ptr, n);
         buf[n] = '\0';
-        *out_val = strtoll(buf, NULL, 10);
+        const char *p = buf;
+        while (*p && isspace((unsigned char)*p)) p++;
+        errno = 0;
+        char *end = NULL;
+        long long v = strtoll(p, &end, 10);
+        while (*end && isspace((unsigned char)*end)) end++;
+        if (end == p || *end != '\0' || errno == ERANGE) {
+            write_err_msg(err_buf, err_buf_len, out_err_len, "column value cannot be converted to i64");
+            return -1;
+        }
+        *out_val = (int64_t)v;
     } else {
         write_err_msg(err_buf, err_buf_len, out_err_len, "column value cannot be converted to i64");
         return -1;

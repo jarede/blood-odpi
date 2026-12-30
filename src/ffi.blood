@@ -28,6 +28,9 @@ pub shareable extern service OracleSys {
     pub fn last_err_recoverable() -> i32 = "blood_ora_last_err_recoverable";
 
     @target(os: "linux", os: "macos")
+    pub fn last_err_offset() -> u32 = "blood_ora_last_err_offset";
+
+    @target(os: "linux", os: "macos")
     pub fn pool_create(
         ctx: u64,
         user: [u8],

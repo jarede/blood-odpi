@@ -64,7 +64,7 @@ priv fn category_for(i: u64) -> str {
     }
 }
 
-priv fn run_cleanup(conn: blood_odpi.Conn) needs { blood_odpi.OracleSys } fails { blood_odpi.OracleError } {
+priv fn run_cleanup(conn: blood_odpi.Conn) needs { blood_odpi.OracleSys, blood_odpi.OracleObserver } fails { blood_odpi.OracleError } {
     let d1 = conn.prepare("DELETE FROM bench_metric_events WHERE item_id BETWEEN :1 AND :2")?
     defer d1.close()
     d1.bind_i64(1u32, 1i64)?
@@ -78,7 +78,7 @@ priv fn run_cleanup(conn: blood_odpi.Conn) needs { blood_odpi.OracleSys } fails 
     conn.commit()?
 }
 
-pub fn run_bench(cfg: blood_odpi.Config) -> u8 needs { blood_odpi.OracleSys, std.sys.Stdio } fails { blood_odpi.OracleError } {
+pub fn run_bench(cfg: blood_odpi.Config) -> u8 needs { blood_odpi.OracleSys, blood_odpi.OracleObserver, std.sys.Stdio } fails { blood_odpi.OracleError } {
     let t_total_start = blood_odpi.now_ns()
 
     // Connect + Ping
@@ -273,7 +273,7 @@ pub fn run_bench(cfg: blood_odpi.Config) -> u8 needs { blood_odpi.OracleSys, std
     0u8
 }
 
-priv fn drop_bench_ext_table(conn: blood_odpi.Conn, name: str) needs { blood_odpi.OracleSys } {
+priv fn drop_bench_ext_table(conn: blood_odpi.Conn, name: str) needs { blood_odpi.OracleSys, blood_odpi.OracleObserver } {
     try {
         let _ = conn.exec_dml("DROP TABLE $name PURGE")?
     } catch {
@@ -281,7 +281,7 @@ priv fn drop_bench_ext_table(conn: blood_odpi.Conn, name: str) needs { blood_odp
     }
 }
 
-pub fn run_bench_ext(cfg: blood_odpi.Config) -> u8 needs { blood_odpi.OracleSys, std.sys.Stdio } fails { blood_odpi.OracleError } {
+pub fn run_bench_ext(cfg: blood_odpi.Config) -> u8 needs { blood_odpi.OracleSys, blood_odpi.OracleObserver, std.sys.Stdio } fails { blood_odpi.OracleError } {
     let t_total_start = blood_odpi.now_ns()
     let ctx = blood_odpi.Context.create(cfg.client_lib_dir)?
     defer ctx.close()

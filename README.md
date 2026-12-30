@@ -16,7 +16,7 @@ Unofficial native [ODPI-C](https://oracle.github.io/odpi/) (`v26.1.0`) database 
 
 ## Prerequisites
 
-- [Blood](https://github.com/anomalyco/blood) `>= 0.0.26`
+- [Blood](https://github.com/anomalyco/blood) `>= 0.0.28`
 - Oracle Instant Client (`libclntsh`) installed on the host at runtime (not required at compile time thanks to ODPI-C dynamic loading)
 - A C11 compiler (Xcode Command Line Tools on macOS, Clang/GCC on Linux)
 
@@ -42,7 +42,7 @@ blood build inventory_service.main -o build/inventory_service
 Add `blood-odpi` from a Git tag (with `--name blood_odpi`, `--caps=Stdio`, and `--allow-ffi`):
 
 ```sh
-blood pkg add --name blood_odpi --caps=Stdio --allow-ffi github:jarede/blood-odpi@v0.8.1
+blood pkg add --name blood_odpi --caps=Stdio --allow-ffi github:jarede/blood-odpi@v0.9.0
 ```
 
 `--name blood_odpi` is required because Blood cannot infer an underscore package name from the hyphenated `blood-odpi` repository URL. `--caps=Stdio` (`caps: [.Stdio]` in the consumer's `Dep`) is required because `blood_odpi.OracleObserver.StderrLog` logs to stderr via `std.sys.Stdio`. The root package (`blood_odpi`, `src: "src"`) exposes no `main` function and requires no host capabilities beyond `allow_ffi` and `.Stdio`.
@@ -59,12 +59,12 @@ It connects, pings, runs `SELECT 1 FROM DUAL`, reads `v$version`, and executes a
 
 - **Connection pooling:** ODPI-C session pool (`PoolConfig`, `PoolGetMode`: `Wait`, `NoWait`, `ForceGet`, `TimedWait`, `ping_timeout_ms`, `max_lifetime_session_secs`, `open_count`, `busy_count`).
 - **Session instrumentation & health:** `Context.client_version()`, `Conn.server_version()`, `Conn.set_module()`, `set_action()`, `set_client_identifier()`, `set_client_info()`, `set_current_schema()`, `init_session(stmts)`, and `Conn.is_healthy()`.
-- **Structured errors:** `OracleError` exposes numeric `ora_code` and `is_recoverable` with helpers (`is_unique_violation`, `is_resource_busy`, `is_table_or_view_not_found`, `is_call_timeout`, `is_connection_lost`).
-- **Resilience & transactions:** `set_call_timeout(ms)`, `set_stmt_cache_size(n)`, `break_execution()`, `execute_autocommit()`, `exec_dml()`, and `Tx` rollback guard helper.
-- **Full Oracle types & dynamic buffers:** Dynamic-resizing `get_str` / `get_bytes` (no 16 KB truncation), inline `CLOB` / `NCLOB` / `BLOB` bind & fetch (up to 1 GiB, temp-LOB fallback above 1 GiB), `OracleTimestamp` (`DATE` / `TIMESTAMP` / `TIMESTAMP WITH TIME ZONE` + `to_iso8601`), `OracleIntervalDS` (`INTERVAL DAY TO SECOND` + `to_iso_str`), exact `NUMBER` via `define_as_str`, `define_as_bytes` for `RAW`, `last_rowid()`, and `col_info()`.
-- **Named binds & array DML:** Positional (`:1`) and named (`:name` or `name`) binds; bulk array binds (`bind_{i64,f64,str}_array`) + `execute_many_ext` with `batch_errors` and `array_dml_rowcounts`.
+- **Structured errors:** `OracleError` exposes numeric `ora_code`, SQL `offset` (from ODPI-C), optional statement `label` (`Conn.prepare_labeled` / `Stmt.with_label`, without leaking SQL text), and `is_recoverable` with helpers (`is_unique_violation`, `is_resource_busy`, `is_table_or_view_not_found`, `is_call_timeout`, `is_connection_lost`).
+- **Validation & resilience:** `Stmt.parse()` (`DPI_MODE_EXEC_PARSE_ONLY`), `Stmt.describe()` (`DPI_MODE_EXEC_DESCRIBE_ONLY`), `set_call_timeout(ms)`, `set_stmt_cache_size(n)`, `break_execution()`, `execute_autocommit()`, `exec_dml()`, and `Tx` rollback guard helper.
+- **Full Oracle types & dynamic buffers:** Dynamic-resizing `get_str` / `get_bytes` (no 16 KB truncation), strict `get_i64` (rejects fractional numbers, invalid strings, and overflow), inline `CLOB` / `NCLOB` / `BLOB` bind & fetch (up to 1 GiB, temp-LOB fallback above 1 GiB), `OracleTimestamp` (`DATE` / `TIMESTAMP` / `TIMESTAMP WITH TIME ZONE` + `to_iso8601`), `OracleIntervalDS` (`INTERVAL DAY TO SECOND` + `to_iso_str`), exact `NUMBER` via `define_as_str`, `define_as_bytes` for `RAW`, `last_rowid()`, and `col_info()`.
+- **Named binds, optionals, columns & array DML:** Positional (`:1`) and named (`:name` or `name`) binds; optional bind helpers (`bind_opt_*` and `bind_opt_*_by_name`); cached case-insensitive column-by-name lookup (`ColMap`, `Stmt.col_map`, `Stmt.get_*_by_name`); bulk array binds (`bind_{i64,f64,str}_array`) + `execute_many_ext` with `batch_errors` and `array_dml_rowcounts`.
 - **PL/SQL & collections:** `Var` handles (`i64`, `f64`, `str`, `bytes`, `timestamp`, `cursor`) for `OUT`, `IN OUT`, `RETURNING ... INTO`, and `SYS_REFCURSOR` (`get_cursor()`); `build_call_proc_sql` / `build_call_func_sql`; cached Oracle object collections (`SYS.ODCINUMBERLIST`, `SYS.ODCIVARCHAR2LIST`).
-- **Effects & streaming:** `OracleObserver` telemetry effect (`Noop`, `StderrLog`, `Stmt.execute_observed`), `SqlDb` adapter service with `SqlDb.OraclePool` layer, and bounded cursor streaming via `Stmt.fetch_chunk(max_rows, num_cols)`.
+- **Effects & streaming:** Automatic `OracleObserver` telemetry (`Noop`, `StderrLog`, `QueryEvent.label`) emitted by `Stmt.execute`, `execute_autocommit`, `execute_many`, and `execute_many_ext` (`Stmt.execute_observed(label)` wraps `with_label(label).execute()`), `SqlDb` adapter service with `SqlDb.OraclePool` layer, and bounded cursor streaming via `Stmt.fetch_chunk(max_rows, num_cols)`.
 
 ## Benchmarks
 
@@ -100,7 +100,7 @@ See full methodology, per-operation latency, the extended feature benchmark (poo
 ## Layout
 
 - `package.blood` — Blood manifest and native C build configuration
-- `src/ffi.blood`, `src/oracle.blood`, `src/observer.blood`, `src/sql_adapter.blood` — Library package (`blood_odpi`, `src: "src"`, no `main`; requires `allow_ffi` and `.Stdio`)
+- `src/ffi.blood`, `src/oracle.blood`, `src/bind_opt.blood`, `src/col_map.blood`, `src/observer.blood`, `src/sql_adapter.blood` — Library package (`blood_odpi`, `src: "src"`, no `main`; requires `allow_ffi` and `.Stdio`)
 - `runner/` — Workspace member (`blood_odpi_runner`) with smoke test (`main.blood`), live suite (`live_verify.blood`), and benchmarks (`bench.blood`)
 - `examples/inventory_service/` — Standalone example app demonstrating pooling, `MERGE INTO`, `SYS.ODCINUMBERLIST`, `CLOB`/`TIMESTAMP`/`INTERVAL DAY TO SECOND`, PL/SQL `OUT`/`SYS_REFCURSOR`, `fetch_chunk` streaming, `OracleObserver.StderrLog`, and `SqlDb.OraclePool`
 - `workspace.blood` — Workspace root grouping `.`, `runner`, and `examples/inventory_service`

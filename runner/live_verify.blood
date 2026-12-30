@@ -8,7 +8,7 @@ priv fn log_live(msg: str) needs { std.sys.Stdio } {
     }
 }
 
-priv fn drop_table_quiet(conn: blood_odpi.Conn, name: str) needs { blood_odpi.OracleSys } {
+priv fn drop_table_quiet(conn: blood_odpi.Conn, name: str) needs { blood_odpi.OracleSys, blood_odpi.OracleObserver } {
     try {
         let _ = conn.exec_dml("DROP TABLE $name PURGE")?
     } catch {
@@ -16,7 +16,7 @@ priv fn drop_table_quiet(conn: blood_odpi.Conn, name: str) needs { blood_odpi.Or
     }
 }
 
-pub fn run_live_tests(cfg: blood_odpi.Config) -> u8 needs { blood_odpi.OracleSys, std.tasks.Tasks, std.sys.Stdio } fails { blood_odpi.OracleError } {
+pub fn run_live_tests(cfg: blood_odpi.Config) -> u8 needs { blood_odpi.OracleSys, blood_odpi.OracleObserver, std.tasks.Tasks, std.sys.Stdio } fails { blood_odpi.OracleError } {
     log_live("[live] starting phase 1 tests (v0.2.0)")
 
     let ctx = blood_odpi.Context.create(cfg.client_lib_dir)?
@@ -362,7 +362,7 @@ pub fn run_live_tests(cfg: blood_odpi.Config) -> u8 needs { blood_odpi.OracleSys
         provide { blood_odpi.OracleObserver.Noop } {
             let s_obs = c1.prepare("SELECT COUNT(*) FROM $tbl3")?
             defer s_obs.close()
-            let _ = s_obs.execute_observed("SELECT COUNT(*) FROM $tbl3")?
+            let _ = s_obs.execute_observed("live.obs_count")?
             assert s_obs.fetch()?
             assert (s_obs.get_i64(1u32)? ?? 0i64) == 5i64
         }
@@ -525,6 +525,168 @@ pub fn run_live_tests(cfg: blood_odpi.Config) -> u8 needs { blood_odpi.OracleSys
     }
     log_live("[live] phase 7 PASSED")
 
+    // Phase 8 tests (v0.9.0): parse/describe, label+offset, strict get_i64, bind_opt, ColMap, auto OracleObserver
+    log_live("[live] starting phase 8 tests (v0.9.0)")
+    {
+        let c = pool.acquire()?
+        defer c.close()
+
+        let tbl8 = "test_ocb_v09"
+        drop_table_quiet(c, tbl8)
+        let _ = c.exec_dml("CREATE TABLE $tbl8 (id NUMBER PRIMARY KEY, name VARCHAR2(64), val NUMBER, ts TIMESTAMP)")?
+        defer drop_table_quiet(c, tbl8)
+
+        // a. stmt.parse() and stmt.describe()
+        {
+            let p_sel = c.prepare_labeled("SELECT id, name FROM $tbl8", "live.parse_sel")?
+            defer p_sel.close()
+            p_sel.parse()?
+
+            let p_ins = c.prepare_labeled("INSERT INTO $tbl8 (id, name) VALUES (:1, :2)", "live.parse_ins")?
+            defer p_ins.close()
+            p_ins.parse()?
+
+            let cnt_s = c.prepare("SELECT COUNT(*) FROM $tbl8")?
+            defer cnt_s.close()
+            let _ = cnt_s.execute()?
+            assert cnt_s.fetch()?
+            assert (cnt_s.get_i64(1u32)? ?? -1i64) == 0i64
+
+            let got_bad = try {
+                let p_bad = c.prepare_labeled("SELECT FROM DUAL", "bad_query")?
+                defer p_bad.close()
+                p_bad.parse()?
+                false
+            } catch {
+                err => {
+                    assert err.label == "bad_query"
+                    assert err.ora_code == 936i32
+                    assert err.offset > 0u32
+                    true
+                },
+            }
+            assert got_bad
+
+            let p_desc = c.prepare_labeled("SELECT id, name FROM $tbl8", "live.desc")?
+            defer p_desc.close()
+            let n = p_desc.describe()?
+            assert n == 2u32
+            assert p_desc.col_info(1u32)?.name == "ID"
+        }
+
+        // b. Strict get_i64
+        {
+            let s42 = c.prepare("SELECT 42 FROM DUAL")?
+            defer s42.close()
+            let _ = s42.execute()?
+            assert s42.fetch()?
+            assert s42.get_i64(1u32)? == .Some(42i64)
+
+            let scnt = c.prepare("SELECT COUNT(*) FROM DUAL")?
+            defer scnt.close()
+            let _ = scnt.execute()?
+            assert scnt.fetch()?
+            assert scnt.get_i64(1u32)? == .Some(1i64)
+
+            let sfrac = c.prepare("SELECT 2.7 FROM DUAL")?
+            defer sfrac.close()
+            let _ = sfrac.execute()?
+            assert sfrac.fetch()?
+            let frac_failed = try {
+                let _ = sfrac.get_i64(1u32)?
+                false
+            } catch {
+                _ => true,
+            }
+            assert frac_failed
+
+            let stxt = c.prepare("SELECT 'abc' FROM DUAL")?
+            defer stxt.close()
+            let _ = stxt.execute()?
+            assert stxt.fetch()?
+            let txt_failed = try {
+                let _ = stxt.get_i64(1u32)?
+                false
+            } catch {
+                _ => true,
+            }
+            assert txt_failed
+        }
+
+        // c. bind_opt_* (positional and _by_name)
+        {
+            let ts_val = blood_odpi.OracleTimestamp {
+                year: 2026i16,
+                month: 12u8,
+                day: 30u8,
+                hour: 12u8,
+                minute: 0u8,
+                second: 0u8,
+                fsecond: 0u32,
+                tz_hour_offset: 0i8,
+                tz_minute_offset: 0i8,
+            }
+            let ins1 = c.prepare("INSERT INTO $tbl8 (id, name, val, ts) VALUES (:1, :2, :3, :4)")?
+            defer ins1.close()
+            ins1.bind_opt_i64(1u32, .Some(1i64))?
+            ins1.bind_opt_str(2u32, .Some("alpha"))?
+            ins1.bind_opt_f64(3u32, .Some(3.5))?
+            ins1.bind_opt_timestamp(4u32, .Some(ts_val), false)?
+            let _ = ins1.execute()?
+
+            let ins2 = c.prepare("INSERT INTO $tbl8 (id, name, val, ts) VALUES (:id, :name, :val, :ts)")?
+            defer ins2.close()
+            ins2.bind_opt_i64_by_name(":id", .Some(2i64))?
+            ins2.bind_opt_str_by_name(":name", .None)?
+            ins2.bind_opt_f64_by_name(":val", .None)?
+            ins2.bind_opt_timestamp_by_name(":ts", .None, false)?
+            let _ = ins2.execute()?
+        }
+
+        // d. ColMap and get_*_by_name (also verifies row 1 non-null and row 2 null from step c)
+        {
+            let q = c.prepare("SELECT id, name, val, ts FROM $tbl8 ORDER BY id")?
+            defer q.close()
+            let res = q.execute()?
+            let cols = q.col_map(res.num_cols)?
+            assert cols.len() == 4u32
+            assert cols.index("name")? == 2u32
+
+            let missing_failed = try {
+                let _ = cols.index("NO_SUCH_COL")?
+                false
+            } catch {
+                _ => true,
+            }
+            assert missing_failed
+
+            assert q.fetch()?
+            assert q.get_i64_by_name(cols, "id")? == .Some(1i64)
+            assert q.get_str_by_name(cols, "NAME")? == .Some("alpha")
+            assert q.get_f64_by_name(cols, "val")? == .Some(3.5)
+            assert q.get_timestamp_by_name(cols, "TS")? is .Some(_)
+
+            assert q.fetch()?
+            assert q.get_i64_by_name(cols, "id")? == .Some(2i64)
+            assert q.get_str_by_name(cols, "NAME")? is .None
+            assert q.get_f64_by_name(cols, "val")? is .None
+            assert q.get_timestamp_by_name(cols, "TS")? is .None
+        }
+
+        // e. Automatic OracleObserver
+        provide { blood_odpi.OracleObserver.Noop } {
+            let s_auto = c.prepare_labeled("SELECT 1 FROM DUAL", "live.auto_obs")?
+            defer s_auto.close()
+            assert s_auto.label() == "live.auto_obs"
+            let _ = s_auto.execute()?
+            assert s_auto.fetch()?
+            assert s_auto.get_i64(1u32)? == .Some(1i64)
+        }
+
+        log_live("[live] parse/describe, label+offset, strict get_i64, bind_opt, ColMap, auto OracleObserver: ok")
+    }
+    log_live("[live] phase 8 PASSED")
+
     log_live("[live] ALL PHASES PASSED")
     0u8
 }
@@ -532,7 +694,7 @@ pub fn run_live_tests(cfg: blood_odpi.Config) -> u8 needs { blood_odpi.OracleSys
 priv fn pool_worker_sum(
     pool: blood_odpi.Pool,
     iters: i64,
-) -> i64 needs { blood_odpi.OracleSys } fails { blood_odpi.OracleError } {
+) -> i64 needs { blood_odpi.OracleSys, blood_odpi.OracleObserver } fails { blood_odpi.OracleError } {
     let acc = 0i64
     for i in 1i64..(iters + 1i64) {
         let c = pool.acquire()?

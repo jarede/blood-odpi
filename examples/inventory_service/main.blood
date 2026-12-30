@@ -41,7 +41,7 @@ priv fn println(msg: str) needs { std.sys.Stdio } {
     }
 }
 
-priv fn drop_table_quiet(conn: blood_odpi.Conn, tbl: str) needs { blood_odpi.OracleSys } {
+priv fn drop_table_quiet(conn: blood_odpi.Conn, tbl: str) needs { blood_odpi.OracleSys, blood_odpi.OracleObserver } {
     try {
         let _ = conn.exec_dml("DROP TABLE $tbl PURGE")?
     } catch {
@@ -109,7 +109,7 @@ priv fn run_demo(
         fseconds: 0i32,
     })?
     upd.bind_i64_by_name(":id", 1i64)?
-    let _ = upd.execute_observed("UPDATE $tbl SET notes/restock_eta/lead_time WHERE id = :id")?
+    let _ = upd.execute_observed("inventory.update")?
     conn.commit()?
 
     // 3. SYS.ODCINUMBERLIST filtered lookup

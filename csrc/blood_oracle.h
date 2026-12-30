@@ -36,6 +36,7 @@ void blood_ora_context_destroy(uint64_t ctx);
 
 int32_t blood_ora_last_err_code(void);
 int32_t blood_ora_last_err_recoverable(void);
+uint32_t blood_ora_last_err_offset(void);
 
 int32_t blood_ora_pool_create(
     uint64_t ctx,

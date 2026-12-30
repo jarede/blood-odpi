@@ -3,8 +3,10 @@ namespace blood_odpi
 priv const ERR_BUF_CAP: u64 = 1024u64
 priv const VAL_BUF_CAP: u64 = 16384u64
 priv const NAME_BUF_CAP: u64 = 512u64
+priv const MODE_EXEC_DESCRIBE_ONLY: u32 = 0x10u32
 priv const MODE_EXEC_COMMIT_ON_SUCCESS: u32 = 0x20u32
 priv const MODE_EXEC_BATCH_ERRORS: u32 = 0x80u32
+priv const MODE_EXEC_PARSE_ONLY: u32 = 0x100u32
 priv const MODE_EXEC_ARRAY_DML_ROWCOUNTS: u32 = 0x00100000u32
 
 @derive(std.Eq, std.Show)
@@ -27,21 +29,50 @@ pub struct Var {
 @derive(std.Eq, std.Show)
 pub struct OracleError {
     pub op: str,
+    pub label: str,
     pub ora_code: i32,
+    pub offset: u32,
     pub is_recoverable: bool,
     pub message: str,
 }
 
 pub fn OracleError.new(op: str, message: str) -> OracleError {
-    OracleError { op: op.clone(), ora_code: 0i32, is_recoverable: false, message: message.clone() }
+    OracleError { op: op.clone(), label: "", ora_code: 0i32, offset: 0u32, is_recoverable: false, message: message.clone() }
 }
 
 pub fn OracleError.with_code(op: str, ora_code: i32, is_recoverable: bool, message: str) -> OracleError {
-    OracleError { op: op.clone(), ora_code, is_recoverable, message: message.clone() }
+    OracleError { op: op.clone(), label: "", ora_code, offset: 0u32, is_recoverable, message: message.clone() }
+}
+
+pub fn OracleError.with_context(
+    op: str,
+    label: str,
+    ora_code: i32,
+    offset: u32,
+    is_recoverable: bool,
+    message: str,
+) -> OracleError {
+    OracleError {
+        op: op.clone(),
+        label: label.clone(),
+        ora_code,
+        offset,
+        is_recoverable,
+        message: message.clone(),
+    }
 }
 
 pub fn OracleError.format(err: OracleError) -> str {
-    "${err.op}: ${err.message}"
+    let prefix = if err.label.len() > 0u64 {
+        "${err.op}[${err.label}]"
+    } else {
+        err.op.clone()
+    }
+    if err.offset > 0u32 {
+        "$prefix (offset ${err.offset}): ${err.message}"
+    } else {
+        "$prefix: ${err.message}"
+    }
 }
 
 pub fn OracleError.is_unique_violation(err: OracleError) -> bool {
@@ -252,6 +283,7 @@ pub struct Tx {
 
 pub struct Stmt {
     priv raw: u64,
+    priv label: str,
 }
 
 priv fn decode_utf8_prefix(buf: [u8], len: u64) -> str {
@@ -267,13 +299,18 @@ priv fn decode_utf8_prefix(buf: [u8], len: u64) -> str {
     }
 }
 
-priv fn make_err(op: str, err_buf: [u8], err_len: u64) -> OracleError needs { OracleSys } {
+priv fn make_stmt_err(op: str, label: str, err_buf: [u8], err_len: u64) -> OracleError needs { OracleSys } {
     let code = OracleSys.last_err_code()
     let recoverable = OracleSys.last_err_recoverable() != 0i32
+    let offset = OracleSys.last_err_offset()
     if err_len == 0u64 {
-        return OracleError.with_code(op, code, recoverable, "unknown ODPI-C error")
+        return OracleError.with_context(op, label, code, offset, recoverable, "unknown ODPI-C error")
     }
-    OracleError.with_code(op, code, recoverable, decode_utf8_prefix(err_buf, err_len))
+    OracleError.with_context(op, label, code, offset, recoverable, decode_utf8_prefix(err_buf, err_len))
+}
+
+priv fn make_err(op: str, err_buf: [u8], err_len: u64) -> OracleError needs { OracleSys } {
+    make_stmt_err(op, "", err_buf, err_len)
 }
 
 pub fn Context.create(client_lib_dir: str) -> Context needs { OracleSys } fails { OracleError } {
@@ -527,7 +564,7 @@ pub fn Conn.set_current_schema(conn: Conn, schema: str) needs { OracleSys } fail
     }
 }
 
-pub fn Conn.init_session(conn: Conn, stmts: [str]) needs { OracleSys } fails { OracleError } {
+pub fn Conn.init_session(conn: Conn, stmts: [str]) needs { OracleSys, OracleObserver } fails { OracleError } {
     for sql in stmts {
         let _ = conn.exec_dml(sql)?
     }
@@ -539,7 +576,7 @@ pub fn Conn.is_healthy(conn: Conn) -> bool needs { OracleSys } {
     OracleSys.conn_ping(conn.raw, mut err_buf, mut err_len) == 0i32
 }
 
-pub fn Conn.exec_dml(conn: Conn, sql: str) -> u64 needs { OracleSys } fails { OracleError } {
+pub fn Conn.exec_dml(conn: Conn, sql: str) -> u64 needs { OracleSys, OracleObserver } fails { OracleError } {
     let stmt = conn.prepare(sql)?
     defer stmt.close()
     let res = stmt.execute()?
@@ -579,6 +616,10 @@ pub fn Tx.rollback_if_uncommitted(tx: Tx) needs { OracleSys } {
 }
 
 pub fn Conn.prepare(conn: Conn, sql: str) -> Stmt needs { OracleSys } fails { OracleError } {
+    conn.prepare_labeled(sql, "")?
+}
+
+pub fn Conn.prepare_labeled(conn: Conn, sql: str, label: str) -> Stmt needs { OracleSys } fails { OracleError } {
     let out_stmt: u64 = 0u64
     let err_buf = [0u8; 1024]
     let err_len: u64 = 0u64
@@ -591,9 +632,17 @@ pub fn Conn.prepare(conn: Conn, sql: str) -> Stmt needs { OracleSys } fails { Or
         mut err_len,
     )
     if rc != 0i32 || out_stmt == 0u64 {
-        fail make_err("stmt_prepare", err_buf, err_len)
+        fail make_stmt_err("stmt_prepare", label, err_buf, err_len)
     }
-    Stmt { raw: out_stmt }
+    Stmt { raw: out_stmt, label: label.clone() }
+}
+
+pub fn Stmt.with_label(stmt: Stmt, label: str) -> Stmt {
+    Stmt { raw: stmt.raw, label: label.clone() }
+}
+
+pub fn Stmt.label(stmt: Stmt) -> str {
+    stmt.label.clone()
 }
 
 pub fn Conn.close(conn: Conn) needs { OracleSys } {
@@ -605,7 +654,7 @@ pub fn Stmt.bind_i64(stmt: Stmt, pos: u32, val: i64) needs { OracleSys } fails {
     let err_len: u64 = 0u64
     let rc = OracleSys.stmt_bind_i64(stmt.raw, pos, val, mut err_buf, mut err_len)
     if rc != 0i32 {
-        fail make_err("stmt_bind_i64", err_buf, err_len)
+        fail make_stmt_err("stmt_bind_i64", stmt.label, err_buf, err_len)
     }
 }
 
@@ -614,7 +663,7 @@ pub fn Stmt.bind_f64(stmt: Stmt, pos: u32, val: f64) needs { OracleSys } fails {
     let err_len: u64 = 0u64
     let rc = OracleSys.stmt_bind_f64(stmt.raw, pos, val, mut err_buf, mut err_len)
     if rc != 0i32 {
-        fail make_err("stmt_bind_f64", err_buf, err_len)
+        fail make_stmt_err("stmt_bind_f64", stmt.label, err_buf, err_len)
     }
 }
 
@@ -624,7 +673,7 @@ pub fn Stmt.bind_str(stmt: Stmt, pos: u32, val: str) needs { OracleSys } fails {
     let val_bytes = std.bytes.of_str(val)
     let rc = OracleSys.stmt_bind_str(stmt.raw, pos, val_bytes, mut err_buf, mut err_len)
     if rc != 0i32 {
-        fail make_err("stmt_bind_str", err_buf, err_len)
+        fail make_stmt_err("stmt_bind_str", stmt.label, err_buf, err_len)
     }
 }
 
@@ -633,7 +682,7 @@ pub fn Stmt.bind_null(stmt: Stmt, pos: u32) needs { OracleSys } fails { OracleEr
     let err_len: u64 = 0u64
     let rc = OracleSys.stmt_bind_null(stmt.raw, pos, mut err_buf, mut err_len)
     if rc != 0i32 {
-        fail make_err("stmt_bind_null", err_buf, err_len)
+        fail make_stmt_err("stmt_bind_null", stmt.label, err_buf, err_len)
     }
 }
 
@@ -642,7 +691,7 @@ pub fn Stmt.bind_bytes(stmt: Stmt, pos: u32, val: [u8]) needs { OracleSys } fail
     let err_len: u64 = 0u64
     let rc = OracleSys.stmt_bind_bytes(stmt.raw, pos, val, mut err_buf, mut err_len)
     if rc != 0i32 {
-        fail make_err("stmt_bind_bytes", err_buf, err_len)
+        fail make_stmt_err("stmt_bind_bytes", stmt.label, err_buf, err_len)
     }
 }
 
@@ -652,7 +701,7 @@ pub fn Stmt.bind_clob(stmt: Stmt, pos: u32, val: str) needs { OracleSys } fails 
     let val_bytes = std.bytes.of_str(val)
     let rc = OracleSys.stmt_bind_clob(stmt.raw, pos, val_bytes, mut err_buf, mut err_len)
     if rc != 0i32 {
-        fail make_err("stmt_bind_clob", err_buf, err_len)
+        fail make_stmt_err("stmt_bind_clob", stmt.label, err_buf, err_len)
     }
 }
 
@@ -668,7 +717,7 @@ pub fn Stmt.bind_timestamp(stmt: Stmt, pos: u32, ts: OracleTimestamp, with_tz: b
         mut err_buf, mut err_len,
     )
     if rc != 0i32 {
-        fail make_err("stmt_bind_timestamp", err_buf, err_len)
+        fail make_stmt_err("stmt_bind_timestamp", stmt.label, err_buf, err_len)
     }
 }
 
@@ -678,7 +727,7 @@ pub fn Stmt.bind_i64_by_name(stmt: Stmt, name: str, val: i64) needs { OracleSys 
     let name_bytes = std.bytes.of_str(name)
     let rc = OracleSys.stmt_bind_i64_by_name(stmt.raw, name_bytes, val, mut err_buf, mut err_len)
     if rc != 0i32 {
-        fail make_err("stmt_bind_i64_by_name", err_buf, err_len)
+        fail make_stmt_err("stmt_bind_i64_by_name", stmt.label, err_buf, err_len)
     }
 }
 
@@ -688,7 +737,7 @@ pub fn Stmt.bind_f64_by_name(stmt: Stmt, name: str, val: f64) needs { OracleSys 
     let name_bytes = std.bytes.of_str(name)
     let rc = OracleSys.stmt_bind_f64_by_name(stmt.raw, name_bytes, val, mut err_buf, mut err_len)
     if rc != 0i32 {
-        fail make_err("stmt_bind_f64_by_name", err_buf, err_len)
+        fail make_stmt_err("stmt_bind_f64_by_name", stmt.label, err_buf, err_len)
     }
 }
 
@@ -699,7 +748,7 @@ pub fn Stmt.bind_str_by_name(stmt: Stmt, name: str, val: str) needs { OracleSys 
     let val_bytes = std.bytes.of_str(val)
     let rc = OracleSys.stmt_bind_str_by_name(stmt.raw, name_bytes, val_bytes, mut err_buf, mut err_len)
     if rc != 0i32 {
-        fail make_err("stmt_bind_str_by_name", err_buf, err_len)
+        fail make_stmt_err("stmt_bind_str_by_name", stmt.label, err_buf, err_len)
     }
 }
 
@@ -709,7 +758,7 @@ pub fn Stmt.bind_null_by_name(stmt: Stmt, name: str) needs { OracleSys } fails {
     let name_bytes = std.bytes.of_str(name)
     let rc = OracleSys.stmt_bind_null_by_name(stmt.raw, name_bytes, mut err_buf, mut err_len)
     if rc != 0i32 {
-        fail make_err("stmt_bind_null_by_name", err_buf, err_len)
+        fail make_stmt_err("stmt_bind_null_by_name", stmt.label, err_buf, err_len)
     }
 }
 
@@ -719,7 +768,7 @@ pub fn Stmt.bind_bytes_by_name(stmt: Stmt, name: str, val: [u8]) needs { OracleS
     let name_bytes = std.bytes.of_str(name)
     let rc = OracleSys.stmt_bind_bytes_by_name(stmt.raw, name_bytes, val, mut err_buf, mut err_len)
     if rc != 0i32 {
-        fail make_err("stmt_bind_bytes_by_name", err_buf, err_len)
+        fail make_stmt_err("stmt_bind_bytes_by_name", stmt.label, err_buf, err_len)
     }
 }
 
@@ -730,7 +779,7 @@ pub fn Stmt.bind_clob_by_name(stmt: Stmt, name: str, val: str) needs { OracleSys
     let val_bytes = std.bytes.of_str(val)
     let rc = OracleSys.stmt_bind_clob_by_name(stmt.raw, name_bytes, val_bytes, mut err_buf, mut err_len)
     if rc != 0i32 {
-        fail make_err("stmt_bind_clob_by_name", err_buf, err_len)
+        fail make_stmt_err("stmt_bind_clob_by_name", stmt.label, err_buf, err_len)
     }
 }
 
@@ -747,7 +796,7 @@ pub fn Stmt.bind_timestamp_by_name(stmt: Stmt, name: str, ts: OracleTimestamp, w
         mut err_buf, mut err_len,
     )
     if rc != 0i32 {
-        fail make_err("stmt_bind_timestamp_by_name", err_buf, err_len)
+        fail make_stmt_err("stmt_bind_timestamp_by_name", stmt.label, err_buf, err_len)
     }
 }
 
@@ -756,7 +805,7 @@ pub fn Stmt.define_as_str(stmt: Stmt, col_pos: u32, max_bytes: u32) needs { Orac
     let err_len: u64 = 0u64
     let rc = OracleSys.stmt_define_as_str(stmt.raw, col_pos, max_bytes, mut err_buf, mut err_len)
     if rc != 0i32 {
-        fail make_err("stmt_define_as_str", err_buf, err_len)
+        fail make_stmt_err("stmt_define_as_str", stmt.label, err_buf, err_len)
     }
 }
 
@@ -765,7 +814,7 @@ pub fn Stmt.define_as_bytes(stmt: Stmt, col_pos: u32, max_bytes: u32) needs { Or
     let err_len: u64 = 0u64
     let rc = OracleSys.stmt_define_as_bytes(stmt.raw, col_pos, max_bytes, mut err_buf, mut err_len)
     if rc != 0i32 {
-        fail make_err("stmt_define_as_bytes", err_buf, err_len)
+        fail make_stmt_err("stmt_define_as_bytes", stmt.label, err_buf, err_len)
     }
 }
 
@@ -784,7 +833,7 @@ pub fn Stmt.bind_interval_ds(stmt: Stmt, pos: u32, iv: OracleIntervalDS) needs {
         mut err_len,
     )
     if rc != 0i32 {
-        fail make_err("stmt_bind_interval_ds", err_buf, err_len)
+        fail make_stmt_err("stmt_bind_interval_ds", stmt.label, err_buf, err_len)
     }
 }
 
@@ -804,7 +853,7 @@ pub fn Stmt.bind_interval_ds_by_name(stmt: Stmt, name: str, iv: OracleIntervalDS
         mut err_len,
     )
     if rc != 0i32 {
-        fail make_err("stmt_bind_interval_ds_by_name", err_buf, err_len)
+        fail make_stmt_err("stmt_bind_interval_ds_by_name", stmt.label, err_buf, err_len)
     }
 }
 
@@ -830,7 +879,7 @@ pub fn Stmt.get_interval_ds(stmt: Stmt, col_pos: u32) -> Option<OracleIntervalDS
         mut err_len,
     )
     if rc != 0i32 {
-        fail make_err("stmt_get_interval_ds", err_buf, err_len)
+        fail make_stmt_err("stmt_get_interval_ds", stmt.label, err_buf, err_len)
     }
     if is_null != 0i32 {
         return .None
@@ -978,7 +1027,7 @@ pub fn Stmt.last_rowid(stmt: Stmt) -> Option<str> needs { OracleSys } fails { Or
         stmt.raw, mut has_rowid, mut val_buf, mut val_len, mut err_buf, mut err_len,
     )
     if rc != 0i32 {
-        fail make_err("stmt_last_rowid", err_buf, err_len)
+        fail make_stmt_err("stmt_last_rowid", stmt.label, err_buf, err_len)
     }
     if has_rowid == 0i32 {
         return .None
@@ -1004,7 +1053,7 @@ pub fn Stmt.col_info(stmt: Stmt, col_pos: u32) -> ColInfo needs { OracleSys } fa
         mut err_buf, mut err_len,
     )
     if rc != 0i32 {
-        fail make_err("stmt_col_info", err_buf, err_len)
+        fail make_stmt_err("stmt_col_info", stmt.label, err_buf, err_len)
     }
     ColInfo {
         name: decode_utf8_prefix(name_buf, name_len),
@@ -1016,7 +1065,45 @@ pub fn Stmt.col_info(stmt: Stmt, col_pos: u32) -> ColInfo needs { OracleSys } fa
     }
 }
 
-pub fn Stmt.execute(stmt: Stmt) -> ExecResult needs { OracleSys } fails { OracleError } {
+pub fn Stmt.parse(stmt: Stmt) needs { OracleSys } fails { OracleError } {
+    let num_cols: u32 = 0u32
+    let rows_affected: u64 = 0u64
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.stmt_execute_mode(
+        stmt.raw,
+        MODE_EXEC_PARSE_ONLY,
+        mut num_cols,
+        mut rows_affected,
+        mut err_buf,
+        mut err_len,
+    )
+    if rc != 0i32 {
+        fail make_stmt_err("stmt_parse", stmt.label, err_buf, err_len)
+    }
+}
+
+pub fn Stmt.describe(stmt: Stmt) -> u32 needs { OracleSys } fails { OracleError } {
+    let num_cols: u32 = 0u32
+    let rows_affected: u64 = 0u64
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.stmt_execute_mode(
+        stmt.raw,
+        MODE_EXEC_DESCRIBE_ONLY,
+        mut num_cols,
+        mut rows_affected,
+        mut err_buf,
+        mut err_len,
+    )
+    if rc != 0i32 {
+        fail make_stmt_err("stmt_describe", stmt.label, err_buf, err_len)
+    }
+    num_cols
+}
+
+pub fn Stmt.execute(stmt: Stmt) -> ExecResult needs { OracleSys, OracleObserver } fails { OracleError } {
+    let t0 = now_ns()
     let num_cols: u32 = 0u32
     let rows_affected: u64 = 0u64
     let err_buf = [0u8; 1024]
@@ -1028,13 +1115,30 @@ pub fn Stmt.execute(stmt: Stmt) -> ExecResult needs { OracleSys } fails { Oracle
         mut err_buf,
         mut err_len,
     )
+    let dur = now_ns() - t0
     if rc != 0i32 {
-        fail make_err("stmt_execute", err_buf, err_len)
+        let err = make_stmt_err("stmt_execute", stmt.label, err_buf, err_len)
+        OracleObserver.on_event(QueryEvent {
+            op: "execute",
+            label: stmt.label.clone(),
+            duration_ns: dur,
+            rows_affected: 0u64,
+            ora_code: err.ora_code,
+        })
+        fail err
     }
+    OracleObserver.on_event(QueryEvent {
+        op: "execute",
+        label: stmt.label.clone(),
+        duration_ns: dur,
+        rows_affected,
+        ora_code: 0i32,
+    })
     ExecResult { num_cols, rows_affected }
 }
 
-pub fn Stmt.execute_autocommit(stmt: Stmt) -> ExecResult needs { OracleSys } fails { OracleError } {
+pub fn Stmt.execute_autocommit(stmt: Stmt) -> ExecResult needs { OracleSys, OracleObserver } fails { OracleError } {
+    let t0 = now_ns()
     let num_cols: u32 = 0u32
     let rows_affected: u64 = 0u64
     let err_buf = [0u8; 1024]
@@ -1047,9 +1151,25 @@ pub fn Stmt.execute_autocommit(stmt: Stmt) -> ExecResult needs { OracleSys } fai
         mut err_buf,
         mut err_len,
     )
+    let dur = now_ns() - t0
     if rc != 0i32 {
-        fail make_err("stmt_execute_autocommit", err_buf, err_len)
+        let err = make_stmt_err("stmt_execute_autocommit", stmt.label, err_buf, err_len)
+        OracleObserver.on_event(QueryEvent {
+            op: "execute_autocommit",
+            label: stmt.label.clone(),
+            duration_ns: dur,
+            rows_affected: 0u64,
+            ora_code: err.ora_code,
+        })
+        fail err
     }
+    OracleObserver.on_event(QueryEvent {
+        op: "execute_autocommit",
+        label: stmt.label.clone(),
+        duration_ns: dur,
+        rows_affected,
+        ora_code: 0i32,
+    })
     ExecResult { num_cols, rows_affected }
 }
 
@@ -1059,7 +1179,7 @@ pub fn Stmt.fetch(stmt: Stmt) -> bool needs { OracleSys } fails { OracleError } 
     let err_len: u64 = 0u64
     let rc = OracleSys.stmt_fetch(stmt.raw, mut found, mut err_buf, mut err_len)
     if rc != 0i32 {
-        fail make_err("stmt_fetch", err_buf, err_len)
+        fail make_stmt_err("stmt_fetch", stmt.label, err_buf, err_len)
     }
     found != 0i32
 }
@@ -1078,7 +1198,7 @@ pub fn Stmt.col_name(stmt: Stmt, col_pos: u32) -> str needs { OracleSys } fails 
         mut err_len,
     )
     if rc != 0i32 {
-        fail make_err("stmt_col_name", err_buf, err_len)
+        fail make_stmt_err("stmt_col_name", stmt.label, err_buf, err_len)
     }
     decode_utf8_prefix(name_buf, name_len)
 }
@@ -1099,7 +1219,7 @@ pub fn Stmt.get_str(stmt: Stmt, col_pos: u32) -> Option<str> needs { OracleSys }
         mut err_len,
     )
     if rc < 0i32 {
-        fail make_err("stmt_get_str", err_buf, err_len)
+        fail make_stmt_err("stmt_get_str", stmt.label, err_buf, err_len)
     }
     if is_null != 0i32 {
         return .None
@@ -1119,7 +1239,7 @@ pub fn Stmt.get_str(stmt: Stmt, col_pos: u32) -> Option<str> needs { OracleSys }
         mut err_len,
     )
     if rc2 != 0i32 {
-        fail make_err("stmt_get_str", err_buf, err_len)
+        fail make_stmt_err("stmt_get_str", stmt.label, err_buf, err_len)
     }
     if is_null != 0i32 {
         return .None
@@ -1143,7 +1263,7 @@ pub fn Stmt.get_bytes(stmt: Stmt, col_pos: u32) -> Option<Vec<u8>> needs { Oracl
         mut err_len,
     )
     if rc < 0i32 {
-        fail make_err("stmt_get_bytes", err_buf, err_len)
+        fail make_stmt_err("stmt_get_bytes", stmt.label, err_buf, err_len)
     }
     if is_null != 0i32 {
         return .None
@@ -1167,7 +1287,7 @@ pub fn Stmt.get_bytes(stmt: Stmt, col_pos: u32) -> Option<Vec<u8>> needs { Oracl
         mut err_len,
     )
     if rc2 != 0i32 {
-        fail make_err("stmt_get_bytes", err_buf, err_len)
+        fail make_stmt_err("stmt_get_bytes", stmt.label, err_buf, err_len)
     }
     if is_null != 0i32 {
         return .None
@@ -1200,7 +1320,7 @@ pub fn Stmt.get_timestamp(stmt: Stmt, col_pos: u32) -> Option<OracleTimestamp> n
         mut err_buf, mut err_len,
     )
     if rc != 0i32 {
-        fail make_err("stmt_get_timestamp", err_buf, err_len)
+        fail make_stmt_err("stmt_get_timestamp", stmt.label, err_buf, err_len)
     }
     if is_null != 0i32 {
         return .None
@@ -1226,7 +1346,7 @@ pub fn Stmt.get_i64(stmt: Stmt, col_pos: u32) -> Option<i64> needs { OracleSys }
         mut err_len,
     )
     if rc != 0i32 {
-        fail make_err("stmt_get_i64", err_buf, err_len)
+        fail make_stmt_err("stmt_get_i64", stmt.label, err_buf, err_len)
     }
     if is_null != 0i32 {
         return .None
@@ -1248,7 +1368,7 @@ pub fn Stmt.get_f64(stmt: Stmt, col_pos: u32) -> Option<f64> needs { OracleSys }
         mut err_len,
     )
     if rc != 0i32 {
-        fail make_err("stmt_get_f64", err_buf, err_len)
+        fail make_stmt_err("stmt_get_f64", stmt.label, err_buf, err_len)
     }
     if is_null != 0i32 {
         return .None
@@ -1265,7 +1385,7 @@ pub fn Stmt.set_fetch_array_size(stmt: Stmt, array_size: u32) needs { OracleSys 
     let err_len: u64 = 0u64
     let rc = OracleSys.stmt_set_fetch_array_size(stmt.raw, array_size, mut err_buf, mut err_len)
     if rc != 0i32 {
-        fail make_err("stmt_set_fetch_array_size", err_buf, err_len)
+        fail make_stmt_err("stmt_set_fetch_array_size", stmt.label, err_buf, err_len)
     }
 }
 
@@ -1274,7 +1394,7 @@ pub fn Stmt.bind_i64_array(stmt: Stmt, pos: u32, vals: [i64]) needs { OracleSys 
     let err_len: u64 = 0u64
     let rc = OracleSys.stmt_bind_i64_array(stmt.raw, pos, vals, mut err_buf, mut err_len)
     if rc != 0i32 {
-        fail make_err("stmt_bind_i64_array", err_buf, err_len)
+        fail make_stmt_err("stmt_bind_i64_array", stmt.label, err_buf, err_len)
     }
 }
 
@@ -1283,7 +1403,7 @@ pub fn Stmt.bind_f64_array(stmt: Stmt, pos: u32, vals: [f64]) needs { OracleSys 
     let err_len: u64 = 0u64
     let rc = OracleSys.stmt_bind_f64_array(stmt.raw, pos, vals, mut err_buf, mut err_len)
     if rc != 0i32 {
-        fail make_err("stmt_bind_f64_array", err_buf, err_len)
+        fail make_stmt_err("stmt_bind_f64_array", stmt.label, err_buf, err_len)
     }
 }
 
@@ -1329,11 +1449,12 @@ pub fn Stmt.bind_str_array(stmt: Stmt, pos: u32, vals: Vec<str>) needs { OracleS
         mut err_len,
     )
     if rc != 0i32 {
-        fail make_err("stmt_bind_str_array", err_buf, err_len)
+        fail make_stmt_err("stmt_bind_str_array", stmt.label, err_buf, err_len)
     }
 }
 
-pub fn Stmt.execute_many(stmt: Stmt, num_iters: u32) -> u64 needs { OracleSys } fails { OracleError } {
+pub fn Stmt.execute_many(stmt: Stmt, num_iters: u32) -> u64 needs { OracleSys, OracleObserver } fails { OracleError } {
+    let t0 = now_ns()
     let rows_affected: u64 = 0u64
     let err_buf = [0u8; 1024]
     let err_len: u64 = 0u64
@@ -1344,9 +1465,25 @@ pub fn Stmt.execute_many(stmt: Stmt, num_iters: u32) -> u64 needs { OracleSys } 
         mut err_buf,
         mut err_len,
     )
+    let dur = now_ns() - t0
     if rc != 0i32 {
-        fail make_err("stmt_execute_many", err_buf, err_len)
+        let err = make_stmt_err("stmt_execute_many", stmt.label, err_buf, err_len)
+        OracleObserver.on_event(QueryEvent {
+            op: "execute_many",
+            label: stmt.label.clone(),
+            duration_ns: dur,
+            rows_affected: 0u64,
+            ora_code: err.ora_code,
+        })
+        fail err
     }
+    OracleObserver.on_event(QueryEvent {
+        op: "execute_many",
+        label: stmt.label.clone(),
+        duration_ns: dur,
+        rows_affected,
+        ora_code: 0i32,
+    })
     rows_affected
 }
 
@@ -1356,7 +1493,7 @@ pub fn Stmt.execute_many_ext(
     autocommit: bool,
     batch_errors: bool,
     array_dml_rowcounts: bool,
-) -> BatchResult needs { OracleSys } fails { OracleError } {
+) -> BatchResult needs { OracleSys, OracleObserver } fails { OracleError } {
     let flags: u32 = 0u32
     if autocommit {
         flags = flags + MODE_EXEC_COMMIT_ON_SUCCESS
@@ -1367,6 +1504,7 @@ pub fn Stmt.execute_many_ext(
     if array_dml_rowcounts {
         flags = flags + MODE_EXEC_ARRAY_DML_ROWCOUNTS
     }
+    let t0 = now_ns()
     let rows_affected: u64 = 0u64
     let row_counts_len: u32 = 0u32
     let err_count: u32 = 0u32
@@ -1377,9 +1515,25 @@ pub fn Stmt.execute_many_ext(
         mut rows_affected, mut row_counts_len, mut err_count,
         mut err_buf, mut err_len,
     )
+    let dur = now_ns() - t0
     if rc != 0i32 {
-        fail make_err("stmt_execute_many_ext", err_buf, err_len)
+        let err = make_stmt_err("stmt_execute_many_ext", stmt.label, err_buf, err_len)
+        OracleObserver.on_event(QueryEvent {
+            op: "execute_many_ext",
+            label: stmt.label.clone(),
+            duration_ns: dur,
+            rows_affected: 0u64,
+            ora_code: err.ora_code,
+        })
+        fail err
     }
+    OracleObserver.on_event(QueryEvent {
+        op: "execute_many_ext",
+        label: stmt.label.clone(),
+        duration_ns: dur,
+        rows_affected,
+        ora_code: 0i32,
+    })
 
     let row_counts: Vec<u64> = Vec.new()
     if array_dml_rowcounts && row_counts_len > 0u32 {
@@ -1389,7 +1543,7 @@ pub fn Stmt.execute_many_ext(
             stmt.raw, mut buf, mut out_len, mut err_buf, mut err_len,
         )
         if rc2 != 0i32 {
-            fail make_err("stmt_get_batch_row_counts", err_buf, err_len)
+            fail make_stmt_err("stmt_get_batch_row_counts", stmt.label, err_buf, err_len)
         }
         for i in 0u64..out_len {
             row_counts.push(buf[i])
@@ -1408,7 +1562,7 @@ pub fn Stmt.execute_many_ext(
                 mut msg_buf, mut msg_len, mut err_buf, mut err_len,
             )
             if rc3 != 0i32 {
-                fail make_err("stmt_get_batch_error", err_buf, err_len)
+                fail make_stmt_err("stmt_get_batch_error", stmt.label, err_buf, err_len)
             }
             errors.push(BatchError {
                 offset,
@@ -1509,7 +1663,7 @@ pub fn Stmt.bind_var(stmt: Stmt, pos: u32, v: Var) needs { OracleSys } fails { O
     let err_len: u64 = 0u64
     let rc = OracleSys.stmt_bind_var(stmt.raw, pos, v.raw, mut err_buf, mut err_len)
     if rc != 0i32 {
-        fail make_err("stmt_bind_var", err_buf, err_len)
+        fail make_stmt_err("stmt_bind_var", stmt.label, err_buf, err_len)
     }
 }
 
@@ -1519,7 +1673,7 @@ pub fn Stmt.bind_var_by_name(stmt: Stmt, name: str, v: Var) needs { OracleSys } 
     let name_bytes = std.bytes.of_str(name)
     let rc = OracleSys.stmt_bind_var_by_name(stmt.raw, name_bytes, v.raw, mut err_buf, mut err_len)
     if rc != 0i32 {
-        fail make_err("stmt_bind_var_by_name", err_buf, err_len)
+        fail make_stmt_err("stmt_bind_var_by_name", stmt.label, err_buf, err_len)
     }
 }
 
@@ -1593,7 +1747,7 @@ pub fn Var.get_cursor(v: Var) -> Option<Stmt> needs { OracleSys } fails { Oracle
     if is_null != 0i32 || out_stmt == 0u64 {
         return .None
     }
-    .Some(Stmt { raw: out_stmt })
+    .Some(Stmt { raw: out_stmt, label: "" })
 }
 
 pub fn Var.close(v: Var) needs { OracleSys } {
@@ -1608,7 +1762,7 @@ pub fn Stmt.bind_i64_collection(stmt: Stmt, pos: u32, type_name: str, vals: [i64
     let t_bytes = std.bytes.of_str(type_name)
     let rc = OracleSys.stmt_bind_i64_collection(stmt.raw, pos, t_bytes, vals, mut err_buf, mut err_len)
     if rc != 0i32 {
-        fail make_err("stmt_bind_i64_collection", err_buf, err_len)
+        fail make_stmt_err("stmt_bind_i64_collection", stmt.label, err_buf, err_len)
     }
 }
 
@@ -1619,7 +1773,7 @@ pub fn Stmt.bind_i64_collection_by_name(stmt: Stmt, name: str, type_name: str, v
     let t_bytes = std.bytes.of_str(type_name)
     let rc = OracleSys.stmt_bind_i64_collection_by_name(stmt.raw, n_bytes, t_bytes, vals, mut err_buf, mut err_len)
     if rc != 0i32 {
-        fail make_err("stmt_bind_i64_collection_by_name", err_buf, err_len)
+        fail make_stmt_err("stmt_bind_i64_collection_by_name", stmt.label, err_buf, err_len)
     }
 }
 
@@ -1632,7 +1786,7 @@ pub fn Stmt.bind_str_collection(stmt: Stmt, pos: u32, type_name: str, vals: Vec<
         stmt.raw, pos, t_bytes, packed.flat, packed.offsets, packed.lengths, mut err_buf, mut err_len,
     )
     if rc != 0i32 {
-        fail make_err("stmt_bind_str_collection", err_buf, err_len)
+        fail make_stmt_err("stmt_bind_str_collection", stmt.label, err_buf, err_len)
     }
 }
 
@@ -1646,7 +1800,7 @@ pub fn Stmt.bind_str_collection_by_name(stmt: Stmt, name: str, type_name: str, v
         stmt.raw, n_bytes, t_bytes, packed.flat, packed.offsets, packed.lengths, mut err_buf, mut err_len,
     )
     if rc != 0i32 {
-        fail make_err("stmt_bind_str_collection_by_name", err_buf, err_len)
+        fail make_stmt_err("stmt_bind_str_collection_by_name", stmt.label, err_buf, err_len)
     }
 }
 
@@ -1743,6 +1897,14 @@ test "OracleTimestamp to_iso8601" {
 test "OracleError format and helpers" {
     let e = OracleError.new("conn_ping", "ORA-03113: end-of-file on communication channel")
     assert e.format() == "conn_ping: ORA-03113: end-of-file on communication channel"
+    assert OracleError.with_context("stmt_execute", "", 936i32, 0u32, false, "missing expression").format()
+        == "stmt_execute: missing expression"
+    assert OracleError.with_context("stmt_execute", "orders.list", 936i32, 0u32, false, "missing expression").format()
+        == "stmt_execute[orders.list]: missing expression"
+    assert OracleError.with_context("stmt_execute", "", 936i32, 7u32, false, "missing expression").format()
+        == "stmt_execute (offset 7): missing expression"
+    assert OracleError.with_context("stmt_execute", "orders.list", 936i32, 7u32, false, "missing expression").format()
+        == "stmt_execute[orders.list] (offset 7): missing expression"
     assert OracleError.with_code("ins", 1i32, false, "unique").is_unique_violation()
     assert OracleError.with_code("sel", 54i32, false, "busy").is_resource_busy()
     assert OracleError.with_code("sel", 942i32, false, "missing").is_table_or_view_not_found()

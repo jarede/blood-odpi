@@ -1,0 +1,99 @@
+namespace blood_odpi
+
+pub fn Stmt.bind_opt_i64(stmt: Stmt, pos: u32, val: Option<i64>) needs { OracleSys } fails { OracleError } {
+    match val {
+        .Some(v) => stmt.bind_i64(pos, v)?,
+        .None => stmt.bind_null(pos)?,
+    }
+}
+
+pub fn Stmt.bind_opt_f64(stmt: Stmt, pos: u32, val: Option<f64>) needs { OracleSys } fails { OracleError } {
+    match val {
+        .Some(v) => stmt.bind_f64(pos, v)?,
+        .None => stmt.bind_null(pos)?,
+    }
+}
+
+pub fn Stmt.bind_opt_str(stmt: Stmt, pos: u32, val: Option<str>) needs { OracleSys } fails { OracleError } {
+    match val {
+        .Some(v) => stmt.bind_str(pos, v)?,
+        .None => stmt.bind_null(pos)?,
+    }
+}
+
+pub fn Stmt.bind_opt_bytes(stmt: Stmt, pos: u32, val: Option<Vec<u8>>) needs { OracleSys } fails { OracleError } {
+    match val {
+        .Some(v) => stmt.bind_bytes(pos, v)?,
+        .None => stmt.bind_null(pos)?,
+    }
+}
+
+pub fn Stmt.bind_opt_clob(stmt: Stmt, pos: u32, val: Option<str>) needs { OracleSys } fails { OracleError } {
+    match val {
+        .Some(v) => stmt.bind_clob(pos, v)?,
+        .None => stmt.bind_null(pos)?,
+    }
+}
+
+pub fn Stmt.bind_opt_timestamp(stmt: Stmt, pos: u32, val: Option<OracleTimestamp>, with_tz: bool) needs { OracleSys } fails { OracleError } {
+    match val {
+        .Some(v) => stmt.bind_timestamp(pos, v, with_tz)?,
+        .None => stmt.bind_null(pos)?,
+    }
+}
+
+pub fn Stmt.bind_opt_interval_ds(stmt: Stmt, pos: u32, val: Option<OracleIntervalDS>) needs { OracleSys } fails { OracleError } {
+    match val {
+        .Some(v) => stmt.bind_interval_ds(pos, v)?,
+        .None => stmt.bind_null(pos)?,
+    }
+}
+
+pub fn Stmt.bind_opt_i64_by_name(stmt: Stmt, name: str, val: Option<i64>) needs { OracleSys } fails { OracleError } {
+    match val {
+        .Some(v) => stmt.bind_i64_by_name(name, v)?,
+        .None => stmt.bind_null_by_name(name)?,
+    }
+}
+
+pub fn Stmt.bind_opt_f64_by_name(stmt: Stmt, name: str, val: Option<f64>) needs { OracleSys } fails { OracleError } {
+    match val {
+        .Some(v) => stmt.bind_f64_by_name(name, v)?,
+        .None => stmt.bind_null_by_name(name)?,
+    }
+}
+
+pub fn Stmt.bind_opt_str_by_name(stmt: Stmt, name: str, val: Option<str>) needs { OracleSys } fails { OracleError } {
+    match val {
+        .Some(v) => stmt.bind_str_by_name(name, v)?,
+        .None => stmt.bind_null_by_name(name)?,
+    }
+}
+
+pub fn Stmt.bind_opt_bytes_by_name(stmt: Stmt, name: str, val: Option<Vec<u8>>) needs { OracleSys } fails { OracleError } {
+    match val {
+        .Some(v) => stmt.bind_bytes_by_name(name, v)?,
+        .None => stmt.bind_null_by_name(name)?,
+    }
+}
+
+pub fn Stmt.bind_opt_clob_by_name(stmt: Stmt, name: str, val: Option<str>) needs { OracleSys } fails { OracleError } {
+    match val {
+        .Some(v) => stmt.bind_clob_by_name(name, v)?,
+        .None => stmt.bind_null_by_name(name)?,
+    }
+}
+
+pub fn Stmt.bind_opt_timestamp_by_name(stmt: Stmt, name: str, val: Option<OracleTimestamp>, with_tz: bool) needs { OracleSys } fails { OracleError } {
+    match val {
+        .Some(v) => stmt.bind_timestamp_by_name(name, v, with_tz)?,
+        .None => stmt.bind_null_by_name(name)?,
+    }
+}
+
+pub fn Stmt.bind_opt_interval_ds_by_name(stmt: Stmt, name: str, val: Option<OracleIntervalDS>) needs { OracleSys } fails { OracleError } {
+    match val {
+        .Some(v) => stmt.bind_interval_ds_by_name(name, v)?,
+        .None => stmt.bind_null_by_name(name)?,
+    }
+}

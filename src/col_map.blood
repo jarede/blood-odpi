@@ -1,0 +1,117 @@
+namespace blood_odpi
+
+pub struct ColMap {
+    priv names: Vec<str>,
+}
+
+pub fn ColMap.from_names(names: Vec<str>) -> ColMap {
+    ColMap { names: names.clone() }
+}
+
+pub fn Stmt.col_map(stmt: Stmt, num_cols: u32) -> ColMap needs { OracleSys } fails { OracleError } {
+    let names: Vec<str> = Vec.with_capacity(num_cols.to_u64())
+    for c in 1u32..(num_cols + 1u32) {
+        names.push(stmt.col_name(c)?)
+    }
+    ColMap { names }
+}
+
+pub fn ColMap.len(cm: ColMap) -> u32 {
+    cm.names.len().to_u32()
+}
+
+priv fn ascii_eq_ignore_case(a: str, b: str) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    for i in 0u64..a.len() {
+        let ba = a.byte(i)
+        let bb = b.byte(i)
+        let la = if ba >= 65u8 && ba <= 90u8 { ba + 32u8 } else { ba }
+        let lb = if bb >= 65u8 && bb <= 90u8 { bb + 32u8 } else { bb }
+        if la != lb {
+            return false
+        }
+    }
+    true
+}
+
+pub fn ColMap.try_index(cm: ColMap, name: str) -> Option<u32> {
+    for i in 0u64..cm.names.len() {
+        if ascii_eq_ignore_case(cm.names[i], name) {
+            return .Some((i + 1u64).to_u32())
+        }
+    }
+    .None
+}
+
+pub fn ColMap.index(cm: ColMap, name: str) -> u32 fails { OracleError } {
+    match cm.try_index(name) {
+        .Some(pos) => pos,
+        .None => fail OracleError.new("col_index", "column not found: $name"),
+    }
+}
+
+pub fn Stmt.get_str_by_name(stmt: Stmt, cols: ColMap, name: str) -> Option<str> needs { OracleSys } fails { OracleError } {
+    let pos = cols.index(name)?
+    stmt.get_str(pos)?
+}
+
+pub fn Stmt.get_i64_by_name(stmt: Stmt, cols: ColMap, name: str) -> Option<i64> needs { OracleSys } fails { OracleError } {
+    let pos = cols.index(name)?
+    stmt.get_i64(pos)?
+}
+
+pub fn Stmt.get_f64_by_name(stmt: Stmt, cols: ColMap, name: str) -> Option<f64> needs { OracleSys } fails { OracleError } {
+    let pos = cols.index(name)?
+    stmt.get_f64(pos)?
+}
+
+pub fn Stmt.get_bytes_by_name(stmt: Stmt, cols: ColMap, name: str) -> Option<Vec<u8>> needs { OracleSys } fails { OracleError } {
+    let pos = cols.index(name)?
+    stmt.get_bytes(pos)?
+}
+
+pub fn Stmt.get_timestamp_by_name(stmt: Stmt, cols: ColMap, name: str) -> Option<OracleTimestamp> needs { OracleSys } fails { OracleError } {
+    let pos = cols.index(name)?
+    stmt.get_timestamp(pos)?
+}
+
+pub fn Stmt.get_interval_ds_by_name(stmt: Stmt, cols: ColMap, name: str) -> Option<OracleIntervalDS> needs { OracleSys } fails { OracleError } {
+    let pos = cols.index(name)?
+    stmt.get_interval_ds(pos)?
+}
+
+test "ColMap len and exact 1-based lookup" {
+    let names: Vec<str> = ["ID", "NAME", "CREATED_AT"]
+    let cm = ColMap.from_names(names)
+    assert cm.len() == 3u32
+    assert cm.try_index("ID") == .Some(1u32)
+    assert cm.try_index("NAME") == .Some(2u32)
+    assert cm.try_index("CREATED_AT") == .Some(3u32)
+    assert cm.index("ID")? == 1u32
+    assert cm.index("CREATED_AT")? == 3u32
+}
+
+test "ColMap ASCII case-insensitive lookup" {
+    let names: Vec<str> = ["ITEM_ID", "Display_Name", "amount"]
+    let cm = ColMap.from_names(names)
+    assert cm.try_index("item_id") == .Some(1u32)
+    assert cm.try_index("display_name") == .Some(2u32)
+    assert cm.try_index("AMOUNT") == .Some(3u32)
+    assert cm.index("Display_NAME")? == 2u32
+}
+
+test "ColMap missing column returns None and index fails" {
+    let names: Vec<str> = ["ID", "CODE"]
+    let cm = ColMap.from_names(names)
+    assert cm.try_index("MISSING") is .None
+    assert cm.try_index("ID_EXTRA") is .None
+    let failed = try {
+        let _ = cm.index("MISSING")?
+        false
+    } catch {
+        _ => true,
+    }
+    assert failed
+}
