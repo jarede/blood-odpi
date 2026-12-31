@@ -11,6 +11,7 @@
 #include <time.h>
 
 #include "dpi.h"
+#include "odpi_number.h"
 
 typedef struct {
     dpiContext *dpi_ctx;
@@ -2195,7 +2196,23 @@ int32_t blood_ora_stmt_get_i64_trunc(
         write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
         return -1;
     }
-    if (!data->isNull && (native_type == DPI_NATIVE_TYPE_DOUBLE || native_type == DPI_NATIVE_TYPE_FLOAT)) {
+    /* A fractional NUMBER was already rounded to double, so read the original. */
+    const void *number = !data->isNull && native_type == DPI_NATIVE_TYPE_DOUBLE
+                             ? blood_ora_odpi_raw_number(wrap->dpi_stmt, col_pos)
+                             : NULL;
+    if (number || (!data->isNull && native_type == DPI_NATIVE_TYPE_BYTES && data->value.asBytes.ptr)) {
+        char number_text[BLOOD_ORA_NUMBER_TEXT_CAP];
+        const char *text = number ? number_text : data->value.asBytes.ptr;
+        size_t len = number ? blood_ora_odpi_number_text(number, number_text) : data->value.asBytes.length;
+        i64_parse_t parsed = parse_i64_trunc(text, len, out_val);
+        if (parsed != I64_OK) {
+            write_err_msg(err_buf, err_buf_len, out_err_len,
+                          parsed == I64_OVERFLOW ? "column value overflows i64"
+                                                 : "column value cannot be converted to i64");
+            return -1;
+        }
+        *out_is_null = 0;
+    } else if (!data->isNull && (native_type == DPI_NATIVE_TYPE_DOUBLE || native_type == DPI_NATIVE_TYPE_FLOAT)) {
         double d = native_type == DPI_NATIVE_TYPE_DOUBLE ? data->value.asDouble
                                                          : (double)data->value.asFloat;
         if (!isfinite(d)) {
@@ -2209,15 +2226,6 @@ int32_t blood_ora_stmt_get_i64_trunc(
         }
         *out_is_null = 0;
         *out_val = (int64_t)d;
-    } else if (!data->isNull && native_type == DPI_NATIVE_TYPE_BYTES && data->value.asBytes.ptr) {
-        i64_parse_t parsed = parse_i64_trunc(data->value.asBytes.ptr, data->value.asBytes.length, out_val);
-        if (parsed != I64_OK) {
-            write_err_msg(err_buf, err_buf_len, out_err_len,
-                          parsed == I64_OVERFLOW ? "column value overflows i64"
-                                                 : "column value cannot be converted to i64");
-            return -1;
-        }
-        *out_is_null = 0;
     } else {
         /* NULL and integers have no fraction to drop. */
         return blood_ora_stmt_get_i64(stmt, col_pos, out_is_null, out_val,

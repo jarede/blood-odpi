@@ -19,46 +19,88 @@ priv fn offline_connect(ctx: Context, user: str) -> Conn needs { OracleSys, Orac
     ctx.connect(offline_config(user))?
 }
 
+/// `op[label] rows ora_code failed iterations duration_ms` per event.
+priv fn summary(events: Vec<QueryEvent>) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    for ev in events {
+        out.push("${ev.op}[${ev.label}] ${ev.rows_affected} ${ev.ora_code} ${ev.failed} ${ev.iterations} ${ev.duration_ns / 1000000u64}ms")
+    }
+    out
+}
+
+priv fn assert_events(events: Vec<QueryEvent>, want: Vec<str>) needs { std.test.Asserts } {
+    assert std.text.join(summary(events), "\n") == std.text.join(want, "\n")
+}
+
 priv fn execute_scenario() needs { OracleSys, OracleObserver } fails { OracleError } {
     let ctx = Context.create("")?
     defer ctx.close()
     let conn = offline_connect(ctx, "app")?
     defer conn.close()
-    let ok = conn.prepare_labeled("DML 3", "orders.update")?
+    let ok = conn.prepare_labeled("DML 3", "ok")?
     defer ok.close()
     assert ok.execute()?.rows_affected == 3u64
-    let bad = conn.prepare("ERR 942")?
+    assert ok.execute_autocommit()?.rows_affected == 3u64
+    assert ok.execute_many(25u32)? == 3u64
+    assert ok.execute_many_ext(10u32, false, false, false)?.rows_affected == 3u64
+    let bad = conn.prepare_labeled("ERR 942", "bad")?
     defer bad.close()
     assert (try bad.execute()) is .Err(_)
-    let many = conn.prepare("DML 25")?
-    defer many.close()
-    assert many.execute_many(25u32)? == 25u64
-    assert many.execute_many_ext(10u32, false, false, false)?.rows_affected == 25u64
+    assert (try bad.execute_autocommit()) is .Err(_)
+    assert (try bad.execute_many(25u32)) is .Err(_)
+    assert (try bad.execute_many_ext(10u32, false, false, false)) is .Err(_)
 }
 
-test "execute events carry label, rows, outcome, start time and iterations" {
+test "every execute variant emits one event, on success and on failure" {
     let log = std.sync.Mutex.new(Vec.new<QueryEvent>())
     let outcome = provide { OracleSys, OracleObserver.Record(log) } { try execute_scenario() }
     let events = std.sync.Mutex.into_inner(move log)
     outcome?
-    assert ops_of(events) == "connect execute execute execute_many execute_many_ext"
-    let _ = events.remove(0u64)?
-    assert events[0].op == "execute"
-    assert events[0].label == "orders.update"
-    assert events[0].rows_affected == 3u64
-    assert events[1].ora_code == 942i32
-    assert !events[0].failed
-    assert events[1].failed
-    assert events[0].iterations == 0u32
-    assert events[2].iterations == 25u32
-    assert events[3].op == "execute_many_ext"
-    assert events[3].iterations == 10u32
-    // 2020-01-01 as a floor: a monotonic clock would read far lower.
-    assert events[0].started_unix_ns > 1577836800000000000u64
-    assert events[3].started_unix_ns >= events[0].started_unix_ns
+    assert_events(events, [
+        "connect[] 0 0 false 0 10ms",
+        "execute[ok] 3 0 false 0 5ms",
+        "execute_autocommit[ok] 3 0 false 0 5ms",
+        "execute_many[ok] 3 0 false 25 7ms",
+        "execute_many_ext[ok] 3 0 false 10 7ms",
+        "execute[bad] 0 942 true 0 5ms",
+        "execute_autocommit[bad] 0 942 true 0 5ms",
+        "execute_many[bad] 0 942 true 25 7ms",
+        "execute_many_ext[bad] 0 942 true 10 7ms",
+    ])
+    // The fake wall clock starts at 1700000000 s and moves with the operations.
+    assert events[0].started_unix_ns == 1700000000000000000u64
+    assert events[1].started_unix_ns == 1700000000010000000u64
+    assert events[2].started_unix_ns == 1700000000015000000u64
 }
 
-priv fn end_tx_scenario(user: str) needs { OracleSys, OracleObserver } fails { OracleError } {
+priv fn batch_scenario() needs { OracleSys, OracleObserver } fails { OracleError } {
+    let ctx = Context.create("")?
+    defer ctx.close()
+    let conn = offline_connect(ctx, "app")?
+    defer conn.close()
+    let partial = conn.prepare("BATCH 8 2")?
+    defer partial.close()
+    let res = partial.execute_many_ext(10u32, false, true, false)?
+    assert res.errors.len() == 2u64
+    assert res.errors[1].offset == 1u32
+    let unreadable = conn.prepare("BADBATCH")?
+    defer unreadable.close()
+    assert (try unreadable.execute_many_ext(10u32, false, true, false)) is .Err(_)
+}
+
+test "execute_many_ext reports the outcome the caller gets" {
+    let log = std.sync.Mutex.new(Vec.new<QueryEvent>())
+    let outcome = provide { OracleSys, OracleObserver.Record(log) } { try batch_scenario() }
+    let events = std.sync.Mutex.into_inner(move log)
+    outcome?
+    assert_events(events, [
+        "connect[] 0 0 false 0 10ms",
+        "execute_many_ext[] 8 0 false 10 7ms",
+        "execute_many_ext[] 0 24381 true 10 7ms",
+    ])
+}
+
+priv fn end_tx_scenario(user: str) -> str needs { OracleSys, OracleObserver } fails { OracleError } {
     let ctx = Context.create("")?
     defer ctx.close()
     let conn = offline_connect(ctx, user)?
@@ -78,41 +120,48 @@ priv fn end_tx_scenario(user: str) needs { OracleSys, OracleObserver } fails { O
         let tx = conn.begin_tx()
         tx.rollback_if_uncommitted()
     }
-}
-
-priv fn ops_of(events: Vec<QueryEvent>) -> str {
-    let ops: Vec<str> = Vec.new()
-    for ev in events {
-        ops.push(ev.op.clone())
-    }
-    std.text.join(ops, " ")
+    let s = conn.prepare("ENDED")?
+    defer s.close()
+    let _ = s.execute()?
+    let _ = s.fetch()?
+    s.get_str(1u32)? ?? ""
 }
 
 test "connect, commit and rollback succeed with one event each" {
     let log = std.sync.Mutex.new(Vec.new<QueryEvent>())
     let outcome = provide { OracleSys, OracleObserver.Record(log) } { try end_tx_scenario("app") }
     let events = std.sync.Mutex.into_inner(move log)
-    outcome?
-    assert ops_of(events) == "connect commit rollback commit rollback rollback"
-    for ev in events {
-        assert !ev.failed
-        assert ev.ora_code == 0i32
-        assert ev.started_unix_ns > 0u64
-    }
+    assert outcome? == "commits=2 rollbacks=3"
+    assert_events(events, [
+        "connect[] 0 0 false 0 10ms",
+        "commit[] 0 0 false 0 2ms",
+        "rollback[] 0 0 false 0 3ms",
+        "commit[] 0 0 false 0 2ms",
+        "rollback[] 0 0 false 0 3ms",
+        "rollback[] 0 0 false 0 3ms",
+        "execute[] 0 0 false 0 5ms",
+        "fetch[] 1 0 false 0 1ms",
+    ])
 }
 
 test "failed commit and rollback are reported, with or without an ORA code" {
-    for (user, code) in [("lost", 3113i32), ("dpi", 0i32)] {
+    for (user, commit_code, rollback_code) in [("lost", 3113i32, 3114i32), ("dpi", 0i32, 0i32)] {
         let log = std.sync.Mutex.new(Vec.new<QueryEvent>())
         let outcome = provide { OracleSys, OracleObserver.Record(log) } { try end_tx_scenario(user) }
         let events = std.sync.Mutex.into_inner(move log)
-        outcome?
         // The failed tx.commit leaves the guard armed, hence one more rollback.
-        assert ops_of(events) == "connect commit rollback commit rollback rollback rollback"
-        for i in 1u64..events.len() {
-            assert events[i].failed
-            assert events[i].ora_code == code
-        }
+        assert outcome? == "commits=2 rollbacks=4"
+        assert_events(events, [
+            "connect[] 0 0 false 0 10ms",
+            "commit[] 0 $commit_code true 0 2ms",
+            "rollback[] 0 $rollback_code true 0 3ms",
+            "commit[] 0 $commit_code true 0 2ms",
+            "rollback[] 0 $rollback_code true 0 3ms",
+            "rollback[] 0 $rollback_code true 0 3ms",
+            "rollback[] 0 $rollback_code true 0 3ms",
+            "execute[] 0 0 false 0 5ms",
+            "fetch[] 1 0 false 0 1ms",
+        ])
     }
 }
 
@@ -152,10 +201,13 @@ test "rollback_quiet returns the failure and still emits the event" {
         return
     }
     assert err.op == "conn_rollback"
-    assert err.ora_code == 3113i32
-    assert ops_of(events) == "connect rollback connect rollback"
-    assert !events[1].failed
-    assert events[3].failed
+    assert err.ora_code == 3114i32
+    assert_events(events, [
+        "connect[] 0 0 false 0 10ms",
+        "rollback[] 0 0 false 0 3ms",
+        "connect[] 0 0 false 0 10ms",
+        "rollback[] 0 3114 true 0 3ms",
+    ])
 }
 
 priv fn fetch_scenario() needs { OracleSys, OracleObserver } fails { OracleError } {
@@ -164,58 +216,137 @@ priv fn fetch_scenario() needs { OracleSys, OracleObserver } fails { OracleError
     let conn = offline_connect(ctx, "app")?
     defer conn.close()
     {
-        let s = conn.prepare_labeled("ROWS 3", "orders.list")?
+        let s = conn.prepare_labeled("ROWS 3", "all")?
         defer s.close()
         let _ = s.execute()?
-        while s.fetch()? {}
-        // Running it again closes the first cursor's event; this one stops after a row.
-        let _ = s.execute()?
-        assert s.fetch()?
+        // Reading a value takes 20 ms in the fake, which must not count as fetch time.
+        while s.fetch()? { let _ = s.get_i64(1u32)? }
     }
     {
         let s = conn.prepare("ROWS 25")?
         defer s.close()
-        let _ = s.execute_observed("orders.chunks")?
+        let _ = s.execute_observed("chunks")?
         while s.fetch_chunk(10u64, 1u32)?.len() > 0u64 {}
     }
     {
-        let s = conn.prepare("ROWS 2 1555")?
+        let s = conn.prepare_labeled("ROWS 1 1555", "broken")?
         defer s.close()
         let _ = s.execute()?
         assert s.fetch()?
-        assert s.fetch()?
         assert (try s.fetch()) is .Err(_)
+        // A new execution starts from zero: no failure, rows or time carried over.
+        let _ = s.execute()?
+        assert s.fetch()?
     }
     {
-        let s = conn.prepare("ROWS 0")?
+        let s = conn.prepare_labeled("ROWS 0", "empty")?
         defer s.close()
         let _ = s.execute()?
         assert !s.fetch()?
     }
     {
-        let s = conn.prepare("ROWS 5")?
+        let s = conn.prepare_labeled("ROWS 5", "unread")?
         defer s.close()
         let _ = s.execute()?
     }
 }
 
-test "each cursor emits one fetch event with rows, label and outcome" {
+test "each cursor emits one fetch event with its rows, outcome and fetch time only" {
     let log = std.sync.Mutex.new(Vec.new<QueryEvent>())
     let outcome = provide { OracleSys, OracleObserver.Record(log) } { try fetch_scenario() }
     let events = std.sync.Mutex.into_inner(move log)
     outcome?
-    let seen: Vec<str> = Vec.new()
-    for ev in events {
-        if ev.op == "fetch" {
-            assert ev.started_unix_ns > 0u64
-            seen.push("${ev.label}:${ev.rows_affected}:${ev.ora_code}:${ev.failed}")
-        }
+    assert_events(events, [
+        "connect[] 0 0 false 0 10ms",
+        "execute[all] 0 0 false 0 5ms",
+        "fetch[all] 3 0 false 0 4ms",
+        "execute[chunks] 0 0 false 0 5ms",
+        "fetch[chunks] 25 0 false 0 27ms",
+        "execute[broken] 0 0 false 0 5ms",
+        "fetch[broken] 1 1555 true 0 2ms",
+        "execute[broken] 0 0 false 0 5ms",
+        "fetch[broken] 1 0 false 0 1ms",
+        "execute[empty] 0 0 false 0 5ms",
+        "fetch[empty] 0 0 false 0 1ms",
+        "execute[unread] 0 0 false 0 5ms",
+    ])
+    assert events[2].started_unix_ns == 1700000000015000000u64
+    // connect 10, execute 5, 4 fetches and 3 reads of 20, execute 5.
+    assert events[4].started_unix_ns == 1700000000084000000u64
+}
+
+priv fn reexecute_scenario() needs { OracleSys, OracleObserver } fails { OracleError } {
+    let ctx = Context.create("")?
+    defer ctx.close()
+    let conn = offline_connect(ctx, "app")?
+    defer conn.close()
+    let s = conn.prepare("ROWS 9")?
+    let labeled = s.with_label("a")
+    let _ = labeled.execute()?
+    let _ = s.fetch()?
+    let _ = s.execute()?
+    let _ = labeled.fetch()?
+    let _ = labeled.execute_autocommit()?
+    let _ = s.fetch()?
+    let _ = s.execute_many(2u32)?
+    let _ = labeled.fetch()?
+    let _ = labeled.execute_many_ext(2u32, false, false, false)?
+    let _ = s.fetch()?
+    let _ = s.execute()?
+    let _ = s.fetch()?
+    // Closing through the labelled copy must not relabel an unlabelled execution.
+    labeled.close()
+}
+
+test "a fetch event carries the label of the execution it belongs to" {
+    let log = std.sync.Mutex.new(Vec.new<QueryEvent>())
+    let outcome = provide { OracleSys, OracleObserver.Record(log) } { try reexecute_scenario() }
+    let events = std.sync.Mutex.into_inner(move log)
+    outcome?
+    assert_events(events, [
+        "connect[] 0 0 false 0 10ms",
+        "execute[a] 0 0 false 0 5ms",
+        "fetch[a] 1 0 false 0 1ms",
+        "execute[] 0 0 false 0 5ms",
+        "fetch[] 1 0 false 0 1ms",
+        "execute_autocommit[a] 0 0 false 0 5ms",
+        "fetch[a] 1 0 false 0 1ms",
+        "execute_many[] 0 0 false 2 7ms",
+        "fetch[] 1 0 false 0 1ms",
+        "execute_many_ext[a] 0 0 false 2 7ms",
+        "fetch[a] 1 0 false 0 1ms",
+        "execute[] 0 0 false 0 5ms",
+        "fetch[] 1 0 false 0 1ms",
+    ])
+}
+
+priv fn live_allocations(conn: Conn) -> i64 needs { OracleSys, OracleObserver } fails { OracleError } {
+    let s = conn.prepare("LIVE")?
+    defer s.close()
+    let _ = s.execute()?
+    let _ = s.fetch()?
+    s.get_i64(1u32)? ?? -1i64
+}
+
+priv fn allocation_growth() -> i64 needs { OracleSys, OracleObserver } fails { OracleError } {
+    let ctx = Context.create("")?
+    defer ctx.close()
+    let conn = offline_connect(ctx, "app")?
+    defer conn.close()
+    let before = live_allocations(conn)?
+    assert before > 0i64
+    {
+        let s = conn.prepare_labeled("ROWS 1", "a label that is kept until close")?
+        defer s.close()
+        let _ = s.execute()?
+        let _ = s.execute()?
+        let _ = s.with_label("another").execute()?
     }
-    assert std.text.join(seen, " ") == "orders.list:3:0:false orders.list:1:0:false orders.chunks:25:0:false :2:1555:true :0:0:false"
-    assert events[1].op == "execute"
-    assert events[2].op == "fetch"
-    // Four fetch calls of at least 0.2 ms each.
-    assert events[2].duration_ns >= 800000u64
+    live_allocations(conn)? - before
+}
+
+test "closing a statement frees its execution label" {
+    provide { OracleSys, OracleObserver.Noop } { assert allocation_growth()? == 0i64 }
 }
 
 priv fn i64_from(sql: str, truncate: bool) -> Result<Option<i64>, OracleError> needs { OracleSys, OracleObserver } {
@@ -255,6 +386,31 @@ test "get_i64_trunc drops the fraction toward zero" {
     }
 }
 
+test "get_i64_trunc is exact for any NUMBER" {
+    provide { OracleSys, OracleObserver.Noop } {
+        // Bytes as DUMP(n, 16) printed them on a 19c database.
+        for (bytes, want) in [
+            ("80", 0i64),
+            ("3e,64,66", -1i64),
+            ("c2,2", 100i64),
+            ("ca,2", 1000000000000000000i64),
+            ("c0,33", 0i64), // 0.5
+            ("3f,64,66", 0i64), // -0.01
+            ("80,2,33", 0i64), // 1.5e-130
+            ("c1,5,64,64,64,64,64,64,64,64,64,5b", 4i64), // 4.9999999999999999999
+            ("3b,64,4e,38,22,2,2,2,2,2,66", -1234567i64), // -1234567.9999999999
+            ("ca,a,17,22,49,4,45,37,4e,3b,8,5b", std.i64.MAX), // 9223372036854775807.9
+            ("35,5c,4f,44,1d,62,21,2f,18,2b,5d,b,66", std.i64.MIN), // -9223372036854775808.9
+        ] {
+            assert i64_from("NUM $bytes", true)? == .Some(want)
+        }
+        // 9223372036854775808 and 1e125
+        for bytes in ["ca,a,17,22,49,4,45,37,4e,3b,9", "ff,b"] {
+            assert i64_from("NUM $bytes", true) is .Err(_)
+        }
+    }
+}
+
 test "get_i64_trunc still rejects overflow and non-numbers" {
     provide { OracleSys, OracleObserver.Noop } {
         for sql in [
@@ -276,7 +432,7 @@ test "get_i64 stays strict" {
     }
 }
 
-priv fn bound_as(way: str, d: OracleDate) -> str needs { OracleSys, OracleObserver } fails { OracleError } {
+priv fn bound_as(way: str, d: Option<OracleDate>, ts: Option<OracleTimestamp>) -> str needs { OracleSys, OracleObserver } fails { OracleError } {
     let ctx = Context.create("")?
     defer ctx.close()
     let conn = offline_connect(ctx, "app")?
@@ -284,10 +440,14 @@ priv fn bound_as(way: str, d: OracleDate) -> str needs { OracleSys, OracleObserv
     let s = conn.prepare("BIND")?
     defer s.close()
     match way {
-        "pos" => s.bind_date(1u32, d)?,
-        "name" => s.bind_date_by_name(":d", d)?,
-        "opt_pos" => s.bind_opt_date(1u32, .Some(d))?,
-        _ => s.bind_opt_date_by_name(":d", .Some(d))?,
+        "date" => s.bind_date(2u32, d ?? OracleDate { year: 1i16, month: 1u8, day: 1u8 })?,
+        "date_name" => s.bind_date_by_name(":d", d ?? OracleDate { year: 1i16, month: 1u8, day: 1u8 })?,
+        "opt_date" => s.bind_opt_date(2u32, d)?,
+        "opt_date_name" => s.bind_opt_date_by_name(":d", d)?,
+        "opt_ts" => s.bind_opt_timestamp(2u32, ts, false)?,
+        "opt_ts_name" => s.bind_opt_timestamp_by_name(":d", ts, false)?,
+        "opt_tstz" => s.bind_opt_timestamp(2u32, ts, true)?,
+        _ => s.bind_opt_timestamp_by_name(":d", ts, true)?,
     }
     let _ = s.execute()?
     let _ = s.fetch()?
@@ -296,11 +456,28 @@ priv fn bound_as(way: str, d: OracleDate) -> str needs { OracleSys, OracleObserv
 
 test "bind_date binds a DATE at midnight without a zone" {
     let d = OracleDate { year: 2026i16, month: 12u8, day: 30u8 }
+    let bc = OracleDate { year: -4712i16, month: 1u8, day: 1u8 }
     let bad = OracleDate { year: 2026i16, month: 2u8, day: 30u8 }
     provide { OracleSys, OracleObserver.Noop } {
-        for way in ["pos", "name", "opt_pos", "opt_name"] {
-            assert bound_as(way, d)? == "DATE 2026-12-30 0:0:0.0 0:0"
-            assert (try bound_as(way, bad)) is .Err(_)
+        for (way, target) in [("date", "#2"), ("date_name", "d"), ("opt_date", "#2"), ("opt_date_name", "d")] {
+            assert bound_as(way, .Some(d), .None)? == "$target DATE 2026-12-30 0:0:0.0 0:0"
+            assert bound_as(way, .Some(bc), .None)? == "$target DATE -4712-1-1 0:0:0.0 0:0"
+            assert (try bound_as(way, .Some(bad), .None)) is .Err(_)
+        }
+    }
+}
+
+test "optional temporal binds keep their type when the value is NULL" {
+    provide { OracleSys, OracleObserver.Noop } {
+        for (way, want) in [
+            ("opt_date", "#2 DATE NULL"),
+            ("opt_date_name", "d DATE NULL"),
+            ("opt_ts", "#2 TIMESTAMP NULL"),
+            ("opt_ts_name", "d TIMESTAMP NULL"),
+            ("opt_tstz", "#2 TIMESTAMP_TZ NULL"),
+            ("opt_tstz_name", "d TIMESTAMP_TZ NULL"),
+        ] {
+            assert bound_as(way, .None, .None)? == want
         }
     }
 }
@@ -367,10 +544,13 @@ test "labelled init_session and exec_dml label events and errors" {
     let outcome = provide { OracleSys, OracleObserver.Record(log) } { try labeled_scenario() }
     let events = std.sync.Mutex.into_inner(move log)
     outcome?
-    let labels: Vec<str> = Vec.new()
-    for ev in events {
-        labels.push(ev.label.clone())
-    }
-    // connect, two session statements, two DMLs, then the failing one, which stops the list.
-    assert std.text.join(labels, "|") == "|session.init|session.init|orders.purge||session.bad"
+    // The failing statement stops the list.
+    assert_events(events, [
+        "connect[] 0 0 false 0 10ms",
+        "execute[session.init] 0 0 false 0 5ms",
+        "execute[session.init] 0 0 false 0 5ms",
+        "execute[orders.purge] 4 0 false 0 5ms",
+        "execute[] 1 0 false 0 5ms",
+        "execute[session.bad] 0 2248 true 0 5ms",
+    ])
 }

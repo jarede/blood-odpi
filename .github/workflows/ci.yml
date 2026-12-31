@@ -16,6 +16,9 @@ jobs:
           cc -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter \
             -Ivendor/odpi/include -Ivendor/odpi/src -Icsrc \
             -c csrc/blood_oracle.c -o /tmp/blood_oracle.o
+          cc -std=c11 -O2 -Wall -Wextra -Wno-unused-parameter \
+            -Ivendor/odpi/include -Ivendor/odpi/src -Icsrc \
+            -c csrc/odpi_number.c -o /tmp/odpi_number.o
           cc -std=c11 -O2 -Wno-unused-parameter \
             -Ivendor/odpi/include -Ivendor/odpi/src \
             -c vendor/odpi/embed/dpi.c -o /tmp/dpi.o

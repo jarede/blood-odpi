@@ -1466,8 +1466,8 @@ pub fn Stmt.get_i64(stmt: Stmt, col_pos: u32) -> Option<i64> needs { OracleSys }
 }
 
 /// Reads a number as `i64`, dropping any fractional part (2.7 is 2, -2.7 is -2). `get_i64` rejects
-/// fractions instead. A `NUMBER` without a declared scale arrives as `f64`; use `define_as_str`
-/// first when the integer part may exceed 2^53.
+/// fractions instead. Exact for every `NUMBER`, whatever its digits or the session's NLS settings.
+/// Text columns must use `.` as the decimal separator.
 pub fn Stmt.get_i64_trunc(stmt: Stmt, col_pos: u32) -> Option<i64> needs { OracleSys } fails { OracleError } {
     let is_null: i32 = 0i32
     let val: i64 = 0i64

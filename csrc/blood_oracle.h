@@ -615,7 +615,7 @@ int32_t blood_ora_stmt_get_i64(
 );
 
 /* Like blood_ora_stmt_get_i64, but drops any fractional part (toward zero).
- * Values outside the int64_t range, non-finite values and non-numeric text fail. */
+ * Exact for every NUMBER, including those ODPI-C hands out as double. Values outside the int64_t range, non-finite values and non-numeric text fail. */
 int32_t blood_ora_stmt_get_i64_trunc(
     uint64_t stmt,
     uint32_t col_pos,
