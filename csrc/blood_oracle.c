@@ -1182,16 +1182,32 @@ int32_t blood_ora_stmt_bind_timestamp(
     return rc < 0 ? -1 : 0;
 }
 
-/* Binds by position when name is NULL. A NULL value binds SQL NULL of the given type. */
-static int32_t bind_temporal_impl(
+/* Binds by position when name is NULL. A NULL value binds SQL NULL of the given type;
+ * otherwise the type must be a date or timestamp. */
+static int32_t bind_typed_impl(
     blood_ora_stmt_t *wrap, uint32_t pos, const uint8_t *name, size_t name_len,
     dpiOracleTypeNum oracle_type, const dpiTimestamp *value,
     uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
 ) {
+    dpiNativeTypeNum native_type;
+    switch (oracle_type) {
+        case DPI_ORACLE_TYPE_NUMBER:
+            native_type = DPI_NATIVE_TYPE_INT64;
+            break;
+        case DPI_ORACLE_TYPE_RAW:
+            native_type = DPI_NATIVE_TYPE_BYTES;
+            break;
+        case DPI_ORACLE_TYPE_INTERVAL_DS:
+            native_type = DPI_NATIVE_TYPE_INTERVAL_DS;
+            break;
+        default:
+            native_type = DPI_NATIVE_TYPE_TIMESTAMP;
+            break;
+    }
     dpiVar *var = NULL;
     dpiData *data = NULL;
-    if (dpiConn_newVar(wrap->conn->dpi_conn, oracle_type, DPI_NATIVE_TYPE_TIMESTAMP,
-                       1, 0, 0, 0, NULL, &var, &data) < 0) {
+    if (dpiConn_newVar(wrap->conn->dpi_conn, oracle_type, native_type,
+                       1, 1, 1, 0, NULL, &var, &data) < 0) {
         write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
         return -1;
     }
@@ -1220,7 +1236,7 @@ int32_t blood_ora_stmt_bind_date(
         return -1;
     }
     dpiTimestamp midnight = {.year = year, .month = month, .day = day};
-    return bind_temporal_impl((blood_ora_stmt_t *)(uintptr_t)stmt, pos, NULL, 0,
+    return bind_typed_impl((blood_ora_stmt_t *)(uintptr_t)stmt, pos, NULL, 0,
                               DPI_ORACLE_TYPE_DATE, &midnight, err_buf, err_buf_len, out_err_len);
 }
 
@@ -1235,11 +1251,11 @@ int32_t blood_ora_stmt_bind_date_by_name(
     }
     normalize_bind_name(&name, &name_len);
     dpiTimestamp midnight = {.year = year, .month = month, .day = day};
-    return bind_temporal_impl((blood_ora_stmt_t *)(uintptr_t)stmt, 0, name, name_len,
+    return bind_typed_impl((blood_ora_stmt_t *)(uintptr_t)stmt, 0, name, name_len,
                               DPI_ORACLE_TYPE_DATE, &midnight, err_buf, err_buf_len, out_err_len);
 }
 
-int32_t blood_ora_stmt_bind_null_temporal(
+int32_t blood_ora_stmt_bind_null_as(
     uint64_t stmt, uint32_t pos, uint32_t oracle_type,
     uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
 ) {
@@ -1247,20 +1263,20 @@ int32_t blood_ora_stmt_bind_null_temporal(
         write_err_msg(err_buf, err_buf_len, out_err_len, "stmt is NULL");
         return -1;
     }
-    return bind_temporal_impl((blood_ora_stmt_t *)(uintptr_t)stmt, pos, NULL, 0,
+    return bind_typed_impl((blood_ora_stmt_t *)(uintptr_t)stmt, pos, NULL, 0,
                               (dpiOracleTypeNum)oracle_type, NULL, err_buf, err_buf_len, out_err_len);
 }
 
-int32_t blood_ora_stmt_bind_null_temporal_by_name(
+int32_t blood_ora_stmt_bind_null_as_by_name(
     uint64_t stmt, const uint8_t *name, size_t name_len, uint32_t oracle_type,
     uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
 ) {
     if (stmt == 0 || !name) {
-        write_err_msg(err_buf, err_buf_len, out_err_len, "invalid argument to bind_null_temporal_by_name");
+        write_err_msg(err_buf, err_buf_len, out_err_len, "invalid argument to bind_null_as_by_name");
         return -1;
     }
     normalize_bind_name(&name, &name_len);
-    return bind_temporal_impl((blood_ora_stmt_t *)(uintptr_t)stmt, 0, name, name_len,
+    return bind_typed_impl((blood_ora_stmt_t *)(uintptr_t)stmt, 0, name, name_len,
                               (dpiOracleTypeNum)oracle_type, NULL, err_buf, err_buf_len, out_err_len);
 }
 

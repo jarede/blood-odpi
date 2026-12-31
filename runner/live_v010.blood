@@ -213,7 +213,20 @@ priv fn null_bind_result(conn: blood_odpi.Conn, sql: str, way: str) -> Option<st
         "ts" => s.bind_opt_timestamp(1u32, .None, false)?,
         "ts_name" => s.bind_opt_timestamp_by_name(":b", .None, false)?,
         "tstz" => s.bind_opt_timestamp(1u32, .None, true)?,
-        _ => s.bind_opt_timestamp_by_name(":b", .None, true)?,
+        "tstz_name" => s.bind_opt_timestamp_by_name(":b", .None, true)?,
+        "i64" => s.bind_opt_i64(1u32, .None)?,
+        "i64_name" => s.bind_opt_i64_by_name(":b", .None)?,
+        "f64" => s.bind_opt_f64(1u32, .None)?,
+        "f64_name" => s.bind_opt_f64_by_name(":b", .None)?,
+        "bytes" => s.bind_opt_bytes(1u32, .None)?,
+        "bytes_name" => s.bind_opt_bytes_by_name(":b", .None)?,
+        "interval" => s.bind_opt_interval_ds(1u32, .None)?,
+        "interval_name" => s.bind_opt_interval_ds_by_name(":b", .None)?,
+        "str" => s.bind_opt_str(1u32, .None)?,
+        "str_name" => s.bind_opt_str_by_name(":b", .None)?,
+        "clob" => s.bind_opt_clob(1u32, .None)?,
+        "clob_name" => s.bind_opt_clob_by_name(":b", .None)?,
+        _ => assert false,
     }
     let _ = s.execute()?
     assert s.fetch()?
@@ -221,9 +234,32 @@ priv fn null_bind_result(conn: blood_odpi.Conn, sql: str, way: str) -> Option<st
 }
 
 priv fn check_typed_null(conn: blood_odpi.Conn) needs { blood_odpi.OracleSys, blood_odpi.OracleObserver, std.sys.Stdio } fails { blood_odpi.OracleError } {
+    // As VARCHAR2, the NULL made COALESCE fail with ORA-00932 for every type but text.
+    for (kind, fallback, want) in [
+        ("date", "DATE '2026-12-30'", "2026-12-30"),
+        ("ts", "DATE '2026-12-30'", "2026-12-30"),
+        ("tstz", "DATE '2026-12-30'", "2026-12-30"),
+        ("i64", "42", "42"),
+        ("f64", "1.5", "1.5"),
+        ("bytes", "HEXTORAW('AB01')", "AB01"),
+        ("interval", "INTERVAL '2' DAY", "2"),
+        ("str", "'text'", "text"),
+        ("clob", "'text'", "text"),
+    ] {
+        for way in [kind.clone(), "${kind}_name"] {
+            let value = "COALESCE(:b, $fallback)"
+            let text = match kind {
+                "date" | "ts" | "tstz" => "TO_CHAR($value, 'YYYY-MM-DD')",
+                "bytes" => "RAWTOHEX($value)",
+                "interval" => "TO_CHAR(EXTRACT(DAY FROM $value))",
+                _ => "TO_CHAR($value)",
+            }
+            assert null_bind_result(conn, "SELECT $text FROM DUAL", way)? == .Some(want.clone())
+            assert null_bind_result(conn, "SELECT CASE WHEN :b IS NULL THEN 'null' END FROM DUAL", way)? == .Some("null")
+        }
+    }
     for way in ["date", "date_name", "ts", "ts_name", "tstz", "tstz_name"] {
-        // As VARCHAR2, the NULL made COALESCE fail with ORA-00932 and NVL compare dates as text.
-        assert null_bind_result(conn, "SELECT TO_CHAR(COALESCE(:b, DATE '2026-12-30'), 'YYYY-MM-DD') FROM DUAL", way)? == .Some("2026-12-30")
+        // As VARCHAR2, NVL compared the dates as text and lost the time of day.
         assert null_bind_result(
             conn,
             "SELECT TO_CHAR(COUNT(*)) FROM (SELECT DATE '2026-12-30' + 0.5 AS d FROM DUAL) WHERE d = NVL(:b, d)",
@@ -231,7 +267,32 @@ priv fn check_typed_null(conn: blood_odpi.Conn) needs { blood_odpi.OracleSys, bl
         )? == .Some("1")
         assert null_bind_result(conn, "SELECT TO_CHAR(:b, 'YYYY') FROM DUAL", way)? is .None
     }
-    log_live("[live] typed NULL for optional dates and timestamps: ok")
+    check_null_columns(conn)?
+    log_live("[live] typed NULL in every bind_opt_*, by position and by name: ok")
+}
+
+/// Typed NULLs reach columns of their own type, alternating with values on one statement.
+priv fn check_null_columns(conn: blood_odpi.Conn) needs { blood_odpi.OracleSys, blood_odpi.OracleObserver } fails { blood_odpi.OracleError } {
+    drop_v10_table(conn)
+    let _ = conn.exec_dml("CREATE TABLE $V10_TABLE (i NUMBER, f NUMBER, r RAW(8), b BLOB, d INTERVAL DAY TO SECOND)")?
+    defer drop_v10_table(conn)
+    let day = blood_odpi.OracleIntervalDS { days: 1i32, hours: 0i32, minutes: 0i32, seconds: 0i32, fseconds: 0i32 }
+    let ins = conn.prepare("INSERT INTO $V10_TABLE (i, f, r, b, d) VALUES (:i, :f, :r, :b, :d)")?
+    defer ins.close()
+    for filled in [false, true, false] {
+        let raw: Option<Vec<u8>> = if filled { .Some([1u8, 2u8]) } else { .None }
+        ins.bind_opt_i64_by_name("i", if filled { .Some(7i64) } else { .None })?
+        ins.bind_opt_f64_by_name("f", if filled { .Some(1.5) } else { .None })?
+        ins.bind_opt_bytes_by_name("r", raw.clone())?
+        ins.bind_opt_bytes_by_name("b", raw)?
+        ins.bind_opt_interval_ds_by_name("d", if filled { .Some(day.clone()) } else { .None })?
+        assert ins.execute()?.rows_affected == 1u64
+    }
+    let q = conn.prepare("SELECT COUNT(*) || ':' || COUNT(i) || ':' || SUM(f) || ':' || COUNT(r) || ':' || COUNT(d) || ':' || SUM(DBMS_LOB.GETLENGTH(b)) FROM $V10_TABLE")?
+    defer q.close()
+    let _ = q.execute()?
+    assert q.fetch()?
+    assert q.get_str(1u32)? == .Some("3:1:1.5:1:1:2")
 }
 
 priv fn check_date_bind(conn: blood_odpi.Conn) needs { blood_odpi.OracleSys, blood_odpi.OracleObserver, std.sys.Stdio } fails { blood_odpi.OracleError } {

@@ -447,7 +447,20 @@ priv fn bound_as(way: str, d: Option<OracleDate>, ts: Option<OracleTimestamp>) -
         "opt_ts" => s.bind_opt_timestamp(2u32, ts, false)?,
         "opt_ts_name" => s.bind_opt_timestamp_by_name(":d", ts, false)?,
         "opt_tstz" => s.bind_opt_timestamp(2u32, ts, true)?,
-        _ => s.bind_opt_timestamp_by_name(":d", ts, true)?,
+        "opt_tstz_name" => s.bind_opt_timestamp_by_name(":d", ts, true)?,
+        "opt_i64" => s.bind_opt_i64(2u32, .None)?,
+        "opt_i64_name" => s.bind_opt_i64_by_name(":d", .None)?,
+        "opt_f64" => s.bind_opt_f64(2u32, .None)?,
+        "opt_f64_name" => s.bind_opt_f64_by_name(":d", .None)?,
+        "opt_bytes" => s.bind_opt_bytes(2u32, .None)?,
+        "opt_bytes_name" => s.bind_opt_bytes_by_name(":d", .None)?,
+        "opt_interval" => s.bind_opt_interval_ds(2u32, .None)?,
+        "opt_interval_name" => s.bind_opt_interval_ds_by_name(":d", .None)?,
+        "opt_str" => s.bind_opt_str(2u32, .None)?,
+        "opt_str_name" => s.bind_opt_str_by_name(":d", .None)?,
+        "opt_clob" => s.bind_opt_clob(2u32, .None)?,
+        "opt_clob_name" => s.bind_opt_clob_by_name(":d", .None)?,
+        _ => assert false,
     }
     let _ = s.execute()?
     let _ = s.fetch()?
@@ -467,7 +480,7 @@ test "bind_date binds a DATE at midnight without a zone" {
     }
 }
 
-test "optional temporal binds keep their type when the value is NULL" {
+test "optional binds keep their type when the value is NULL" {
     provide { OracleSys, OracleObserver.Noop } {
         for (way, want) in [
             ("opt_date", "#2 DATE NULL"),
@@ -476,6 +489,19 @@ test "optional temporal binds keep their type when the value is NULL" {
             ("opt_ts_name", "d TIMESTAMP NULL"),
             ("opt_tstz", "#2 TIMESTAMP_TZ NULL"),
             ("opt_tstz_name", "d TIMESTAMP_TZ NULL"),
+            ("opt_i64", "#2 NUMBER NULL"),
+            ("opt_i64_name", "d NUMBER NULL"),
+            ("opt_f64", "#2 NUMBER NULL"),
+            ("opt_f64_name", "d NUMBER NULL"),
+            ("opt_bytes", "#2 RAW NULL"),
+            ("opt_bytes_name", "d RAW NULL"),
+            ("opt_interval", "#2 INTERVAL_DS NULL"),
+            ("opt_interval_name", "d INTERVAL_DS NULL"),
+            // Text goes as an untyped NULL, which Oracle treats as VARCHAR2.
+            ("opt_str", "#2 untyped NULL"),
+            ("opt_str_name", "d untyped NULL"),
+            ("opt_clob", "#2 untyped NULL"),
+            ("opt_clob_name", "d untyped NULL"),
         ] {
             assert bound_as(way, .None, .None)? == want
         }

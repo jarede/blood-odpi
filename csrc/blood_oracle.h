@@ -310,9 +310,9 @@ int32_t blood_ora_stmt_bind_date_by_name(
     uint64_t *out_err_len
 );
 
-/* Binds NULL typed as DATE, TIMESTAMP or TIMESTAMP WITH TIME ZONE (a dpiOracleTypeNum).
- * An untyped NULL goes as VARCHAR2, which changes how COALESCE and NVL resolve. */
-int32_t blood_ora_stmt_bind_null_temporal(
+/* Binds NULL with the given dpiOracleTypeNum. blood_ora_stmt_bind_null sends VARCHAR2,
+ * which changes how COALESCE and NVL resolve. */
+int32_t blood_ora_stmt_bind_null_as(
     uint64_t stmt,
     uint32_t pos,
     uint32_t oracle_type,
@@ -321,7 +321,7 @@ int32_t blood_ora_stmt_bind_null_temporal(
     uint64_t *out_err_len
 );
 
-int32_t blood_ora_stmt_bind_null_temporal_by_name(
+int32_t blood_ora_stmt_bind_null_as_by_name(
     uint64_t stmt,
     const uint8_t *name,
     size_t name_len,

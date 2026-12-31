@@ -302,8 +302,15 @@ static int f_bind(const char *target, const dpiVar *var) {
     const fake_var_t *v = (const fake_var_t *)var;
     const char *type = v->type == DPI_ORACLE_TYPE_DATE ? "DATE"
                      : v->type == DPI_ORACLE_TYPE_TIMESTAMP ? "TIMESTAMP"
-                     : v->type == DPI_ORACLE_TYPE_TIMESTAMP_TZ ? "TIMESTAMP_TZ" : "OTHER";
-    const char *native = v->native == DPI_NATIVE_TYPE_TIMESTAMP ? "" : " (wrong native type)";
+                     : v->type == DPI_ORACLE_TYPE_TIMESTAMP_TZ ? "TIMESTAMP_TZ"
+                     : v->type == DPI_ORACLE_TYPE_NUMBER ? "NUMBER"
+                     : v->type == DPI_ORACLE_TYPE_RAW ? "RAW"
+                     : v->type == DPI_ORACLE_TYPE_INTERVAL_DS ? "INTERVAL_DS" : "OTHER";
+    dpiNativeTypeNum want = v->type == DPI_ORACLE_TYPE_NUMBER ? DPI_NATIVE_TYPE_INT64
+                          : v->type == DPI_ORACLE_TYPE_RAW ? DPI_NATIVE_TYPE_BYTES
+                          : v->type == DPI_ORACLE_TYPE_INTERVAL_DS ? DPI_NATIVE_TYPE_INTERVAL_DS
+                          : DPI_NATIVE_TYPE_TIMESTAMP;
+    const char *native = v->native == want ? "" : " (wrong native type)";
     const dpiTimestamp *t = &v->data.value.asTimestamp;
     if (v->data.isNull) {
         snprintf(f_last_bind, sizeof(f_last_bind), "%s %s%s NULL", target, type, native);

@@ -287,22 +287,22 @@ pub shareable extern service OracleSys {
     ) -> i32 = "blood_ora_stmt_bind_date_by_name";
 
     @target(os: "linux", os: "macos")
-    pub fn stmt_bind_null_temporal(
+    pub fn stmt_bind_null_as(
         stmt: u64,
         pos: u32,
         oracle_type: u32,
         mut err_buf: [u8],
         mut out_err_len: u64,
-    ) -> i32 = "blood_ora_stmt_bind_null_temporal";
+    ) -> i32 = "blood_ora_stmt_bind_null_as";
 
     @target(os: "linux", os: "macos")
-    pub fn stmt_bind_null_temporal_by_name(
+    pub fn stmt_bind_null_as_by_name(
         stmt: u64,
         name: [u8],
         oracle_type: u32,
         mut err_buf: [u8],
         mut out_err_len: u64,
-    ) -> i32 = "blood_ora_stmt_bind_null_temporal_by_name";
+    ) -> i32 = "blood_ora_stmt_bind_null_as_by_name";
 
     @target(os: "linux", os: "macos")
     pub fn stmt_bind_i64_by_name(
