@@ -173,6 +173,30 @@ pub struct OracleTimestamp {
     pub tz_minute_offset: i8,
 }
 
+/// A calendar date with no time of day or time zone.
+@derive(std.Copy, std.Eq, std.Show)
+pub struct OracleDate {
+    pub year: i16,
+    pub month: u8,
+    pub day: u8,
+}
+
+/// Whether Oracle can store the date: years -4712 to 9999 except 0, Julian leap years before 1583.
+pub fn OracleDate.is_valid(d: OracleDate) -> bool {
+    if d.year < -4712i16 || d.year > 9999i16 || d.year == 0i16 {
+        return false
+    }
+    let leap = d.year % 4i16 == 0i16
+        && (d.year < 1583i16 || d.year % 100i16 != 0i16 || d.year % 400i16 == 0i16)
+    let days = match d.month {
+        2u8 => if leap { 29u8 } else { 28u8 },
+        4u8 | 6u8 | 9u8 | 11u8 => 30u8,
+        1u8 | 3u8 | 5u8 | 7u8 | 8u8 | 10u8 | 12u8 => 31u8,
+        _ => 0u8,
+    }
+    d.day >= 1u8 && d.day <= days
+}
+
 priv fn pad2(v: u64) -> str {
     if v < 10u64 {
         "0$v"
@@ -734,6 +758,38 @@ pub fn Stmt.bind_timestamp(stmt: Stmt, pos: u32, ts: OracleTimestamp, with_tz: b
     )
     if rc != 0i32 {
         fail make_stmt_err("stmt_bind_timestamp", stmt.label, err_buf, err_len)
+    }
+}
+
+// ODPI-C writes DATE fields unchecked, so an impossible date would reach the server as is.
+priv fn require_valid_date(op: str, label: str, d: OracleDate) fails { OracleError } {
+    if !d.is_valid() {
+        fail OracleError.with_context(op, label, 0i32, 0u32, false, "not a calendar date")
+    }
+}
+
+/// Binds an Oracle `DATE` at midnight. Unlike a `TIMESTAMP` bind, comparing it with a `DATE`
+/// column does not convert the column, so an index on it stays usable.
+pub fn Stmt.bind_date(stmt: Stmt, pos: u32, d: OracleDate) needs { OracleSys } fails { OracleError } {
+    require_valid_date("stmt_bind_date", stmt.label, d)?
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.stmt_bind_date(stmt.raw, pos, d.year, d.month, d.day, mut err_buf, mut err_len)
+    if rc != 0i32 {
+        fail make_stmt_err("stmt_bind_date", stmt.label, err_buf, err_len)
+    }
+}
+
+pub fn Stmt.bind_date_by_name(stmt: Stmt, name: str, d: OracleDate) needs { OracleSys } fails { OracleError } {
+    require_valid_date("stmt_bind_date_by_name", stmt.label, d)?
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let name_bytes = std.bytes.of_str(name)
+    let rc = OracleSys.stmt_bind_date_by_name(
+        stmt.raw, name_bytes, d.year, d.month, d.day, mut err_buf, mut err_len,
+    )
+    if rc != 0i32 {
+        fail make_stmt_err("stmt_bind_date_by_name", stmt.label, err_buf, err_len)
     }
 }
 
@@ -1393,6 +1449,31 @@ pub fn Stmt.get_i64(stmt: Stmt, col_pos: u32) -> Option<i64> needs { OracleSys }
     .Some(val)
 }
 
+/// Reads a number as `i64`, dropping any fractional part (2.7 is 2, -2.7 is -2). `get_i64` rejects
+/// fractions instead. A `NUMBER` without a declared scale arrives as `f64`; use `define_as_str`
+/// first when the integer part may exceed 2^53.
+pub fn Stmt.get_i64_trunc(stmt: Stmt, col_pos: u32) -> Option<i64> needs { OracleSys } fails { OracleError } {
+    let is_null: i32 = 0i32
+    let val: i64 = 0i64
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.stmt_get_i64_trunc(
+        stmt.raw,
+        col_pos,
+        mut is_null,
+        mut val,
+        mut err_buf,
+        mut err_len,
+    )
+    if rc != 0i32 {
+        fail make_stmt_err("stmt_get_i64_trunc", stmt.label, err_buf, err_len)
+    }
+    if is_null != 0i32 {
+        return .None
+    }
+    .Some(val)
+}
+
 pub fn Stmt.get_f64(stmt: Stmt, col_pos: u32) -> Option<f64> needs { OracleSys } fails { OracleError } {
     let is_null: i32 = 0i32
     let val: f64 = 0.0
@@ -1908,6 +1989,25 @@ test "OracleTimestamp to_iso8601" {
         fsecond: 123456000u32, tz_hour_offset: -3i8, tz_minute_offset: 0i8,
     }
     assert ts2.to_iso8601() == "2026-12-29T08:30:15.123456-03:00"
+}
+
+test "OracleDate.is_valid follows the calendar" {
+    let cases = [
+        (2026i16, 12u8, 30u8, true),
+        (2024i16, 2u8, 29u8, true),
+        (2026i16, 2u8, 29u8, false),
+        (1900i16, 2u8, 29u8, false),
+        (2000i16, 2u8, 29u8, true),
+        (1500i16, 2u8, 29u8, true),
+        (2026i16, 4u8, 31u8, false),
+        (2026i16, 13u8, 1u8, false),
+        (2026i16, 1u8, 0u8, false),
+        (0i16, 1u8, 1u8, false),
+        (10000i16, 1u8, 1u8, false),
+    ]
+    for (year, month, day, want) in cases {
+        assert OracleDate { year, month, day }.is_valid() == want
+    }
 }
 
 test "OracleError format and helpers" {

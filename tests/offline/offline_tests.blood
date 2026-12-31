@@ -217,3 +217,90 @@ test "each cursor emits one fetch event with rows, label and outcome" {
     // Four fetch calls of at least 0.2 ms each.
     assert events[2].duration_ns >= 800000u64
 }
+
+priv fn i64_from(sql: str, truncate: bool) -> Result<Option<i64>, OracleError> needs { OracleSys, OracleObserver } {
+    try {
+        let ctx = Context.create("")?
+        defer ctx.close()
+        let conn = offline_connect(ctx, "app")?
+        defer conn.close()
+        let s = conn.prepare(sql)?
+        defer s.close()
+        let _ = s.execute()?
+        let _ = s.fetch()?
+        if truncate { s.get_i64_trunc(1u32)? } else { s.get_i64(1u32)? }
+    }
+}
+
+test "get_i64_trunc drops the fraction toward zero" {
+    provide { OracleSys, OracleObserver.Noop } {
+        for (sql, want) in [
+            ("INT -42", -42i64),
+            ("U64 7", 7i64),
+            ("DBL 2.7", 2i64),
+            ("DBL -2.7", -2i64),
+            ("FLT 1.5", 1i64),
+            ("TXT 2.7", 2i64),
+            ("TXT -2.7", -2i64),
+            ("TXT .5", 0i64),
+            ("TXT -.5", 0i64),
+            ("TXT  12. ", 12i64),
+            ("TXT 9223372036854775807.99", 9223372036854775807i64),
+            ("TXT -9223372036854775808.99", std.i64.MIN),
+            ("TXT 0.1234567890123456789012345678901234567890123456789012345678901234567890", 0i64),
+        ] {
+            assert i64_from(sql, true)? == .Some(want)
+        }
+        assert i64_from("NIL", true)? is .None
+    }
+}
+
+test "get_i64_trunc still rejects overflow and non-numbers" {
+    provide { OracleSys, OracleObserver.Noop } {
+        for sql in [
+            "U64 9223372036854775808", "DBL 1e19", "DBL nan", "DBL inf",
+            "TXT 9223372036854775808", "TXT -9223372036854775809", "TXT 99999999999999999999",
+            "TXT abc", "TXT .", "TXT -", "TXT 1.2.3", "TXT 1e3", "TXT 1,5",
+        ] {
+            assert i64_from(sql, true) is .Err(_)
+        }
+    }
+}
+
+test "get_i64 stays strict" {
+    provide { OracleSys, OracleObserver.Noop } {
+        assert i64_from("DBL 42", false)? == .Some(42i64)
+        for sql in ["DBL 2.7", "TXT 2.7", "FLT 1.5"] {
+            assert i64_from(sql, false) is .Err(_)
+        }
+    }
+}
+
+priv fn bound_as(way: str, d: OracleDate) -> str needs { OracleSys, OracleObserver } fails { OracleError } {
+    let ctx = Context.create("")?
+    defer ctx.close()
+    let conn = offline_connect(ctx, "app")?
+    defer conn.close()
+    let s = conn.prepare("BIND")?
+    defer s.close()
+    match way {
+        "pos" => s.bind_date(1u32, d)?,
+        "name" => s.bind_date_by_name(":d", d)?,
+        "opt_pos" => s.bind_opt_date(1u32, .Some(d))?,
+        _ => s.bind_opt_date_by_name(":d", .Some(d))?,
+    }
+    let _ = s.execute()?
+    let _ = s.fetch()?
+    s.get_str(1u32)? ?? ""
+}
+
+test "bind_date binds a DATE at midnight without a zone" {
+    let d = OracleDate { year: 2026i16, month: 12u8, day: 30u8 }
+    let bad = OracleDate { year: 2026i16, month: 2u8, day: 30u8 }
+    provide { OracleSys, OracleObserver.Noop } {
+        for way in ["pos", "name", "opt_pos", "opt_name"] {
+            assert bound_as(way, d)? == "DATE 2026-12-30 0:0:0.0 0:0"
+            assert (try bound_as(way, bad)) is .Err(_)
+        }
+    }
+}

@@ -265,6 +265,28 @@ pub shareable extern service OracleSys {
     ) -> i32 = "blood_ora_stmt_bind_timestamp";
 
     @target(os: "linux", os: "macos")
+    pub fn stmt_bind_date(
+        stmt: u64,
+        pos: u32,
+        year: i16,
+        month: u8,
+        day: u8,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_stmt_bind_date";
+
+    @target(os: "linux", os: "macos")
+    pub fn stmt_bind_date_by_name(
+        stmt: u64,
+        name: [u8],
+        year: i16,
+        month: u8,
+        day: u8,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_stmt_bind_date_by_name";
+
+    @target(os: "linux", os: "macos")
     pub fn stmt_bind_i64_by_name(
         stmt: u64,
         name: [u8],
@@ -526,6 +548,16 @@ pub shareable extern service OracleSys {
         mut err_buf: [u8],
         mut out_err_len: u64,
     ) -> i32 = "blood_ora_stmt_get_i64";
+
+    @target(os: "linux", os: "macos")
+    pub fn stmt_get_i64_trunc(
+        stmt: u64,
+        col_pos: u32,
+        mut out_is_null: i32,
+        mut out_val: i64,
+        mut err_buf: [u8],
+        mut out_err_len: u64,
+    ) -> i32 = "blood_ora_stmt_get_i64_trunc";
 
     @target(os: "linux", os: "macos")
     pub fn stmt_get_f64(

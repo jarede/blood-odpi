@@ -1180,6 +1180,61 @@ int32_t blood_ora_stmt_bind_timestamp(
     return rc < 0 ? -1 : 0;
 }
 
+static int32_t bind_date_impl(
+    blood_ora_stmt_t *wrap, uint32_t pos, const uint8_t *name, size_t name_len,
+    int16_t year, uint8_t month, uint8_t day,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+) {
+    dpiVar *var = NULL;
+    dpiData *data = NULL;
+    if (dpiConn_newVar(wrap->conn->dpi_conn, DPI_ORACLE_TYPE_DATE, DPI_NATIVE_TYPE_TIMESTAMP,
+                       1, 0, 0, 0, NULL, &var, &data) < 0) {
+        write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+        return -1;
+    }
+    data[0].isNull = 0;
+    memset(&data[0].value.asTimestamp, 0, sizeof(data[0].value.asTimestamp));
+    data[0].value.asTimestamp.year = year;
+    data[0].value.asTimestamp.month = month;
+    data[0].value.asTimestamp.day = day;
+    int rc = name ? dpiStmt_bindByName(wrap->dpi_stmt, (const char *)name, (uint32_t)name_len, var)
+                  : dpiStmt_bindByPos(wrap->dpi_stmt, pos, var);
+    if (rc < 0) {
+        write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+    } else if (out_err_len) {
+        *out_err_len = 0;
+    }
+    dpiVar_release(var);
+    return rc < 0 ? -1 : 0;
+}
+
+int32_t blood_ora_stmt_bind_date(
+    uint64_t stmt, uint32_t pos,
+    int16_t year, uint8_t month, uint8_t day,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+) {
+    if (stmt == 0) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "stmt is NULL");
+        return -1;
+    }
+    return bind_date_impl((blood_ora_stmt_t *)(uintptr_t)stmt, pos, NULL, 0, year, month, day,
+                          err_buf, err_buf_len, out_err_len);
+}
+
+int32_t blood_ora_stmt_bind_date_by_name(
+    uint64_t stmt, const uint8_t *name, size_t name_len,
+    int16_t year, uint8_t month, uint8_t day,
+    uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
+) {
+    if (stmt == 0 || !name) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "invalid argument to bind_date_by_name");
+        return -1;
+    }
+    normalize_bind_name(&name, &name_len);
+    return bind_date_impl((blood_ora_stmt_t *)(uintptr_t)stmt, 0, name, name_len, year, month, day,
+                          err_buf, err_buf_len, out_err_len);
+}
+
 int32_t blood_ora_stmt_bind_i64_by_name(
     uint64_t stmt, const uint8_t *name, size_t name_len, int64_t val,
     uint8_t *err_buf, size_t err_buf_len, uint64_t *out_err_len
@@ -2046,6 +2101,96 @@ int32_t blood_ora_stmt_get_i64(
     } else {
         write_err_msg(err_buf, err_buf_len, out_err_len, "column value cannot be converted to i64");
         return -1;
+    }
+    if (out_err_len) {
+        *out_err_len = 0;
+    }
+    return 0;
+}
+
+typedef enum { I64_OK, I64_NOT_A_NUMBER, I64_OVERFLOW } i64_parse_t;
+
+/* Parses "[-+]digits[.digits]" and keeps the integer part. */
+static i64_parse_t parse_i64_trunc(const char *p, size_t len, int64_t *out) {
+    const char *end = p + len;
+    while (p < end && isspace((unsigned char)*p)) p++;
+    while (end > p && isspace((unsigned char)end[-1])) end--;
+    int negative = 0;
+    if (p < end && (*p == '-' || *p == '+')) {
+        negative = *p++ == '-';
+    }
+    uint64_t limit = negative ? (uint64_t)INT64_MAX + 1 : (uint64_t)INT64_MAX;
+    uint64_t magnitude = 0;
+    int digits = 0;
+    int overflow = 0;
+    for (; p < end && isdigit((unsigned char)*p); p++, digits++) {
+        uint64_t digit = (uint64_t)(*p - '0');
+        if (magnitude > (limit - digit) / 10) {
+            overflow = 1;
+        } else {
+            magnitude = magnitude * 10 + digit;
+        }
+    }
+    if (p < end && *p == '.') {
+        for (p++; p < end && isdigit((unsigned char)*p); p++) digits++;
+    }
+    if (p != end || digits == 0) return I64_NOT_A_NUMBER;
+    if (overflow) return I64_OVERFLOW;
+    if (!negative) {
+        *out = (int64_t)magnitude;
+    } else {
+        *out = magnitude == limit ? INT64_MIN : -(int64_t)magnitude;
+    }
+    return I64_OK;
+}
+
+int32_t blood_ora_stmt_get_i64_trunc(
+    uint64_t stmt,
+    uint32_t col_pos,
+    int32_t *out_is_null,
+    int64_t *out_val,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+) {
+    if (stmt == 0 || !out_is_null || !out_val) {
+        write_err_msg(err_buf, err_buf_len, out_err_len, "invalid NULL argument to stmt_get_i64_trunc");
+        return -1;
+    }
+    blood_ora_stmt_t *wrap = (blood_ora_stmt_t *)(uintptr_t)stmt;
+    dpiNativeTypeNum native_type;
+    dpiData *data = NULL;
+    if (dpiStmt_getQueryValue(wrap->dpi_stmt, col_pos, &native_type, &data) < 0) {
+        write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+        return -1;
+    }
+    if (!data->isNull && (native_type == DPI_NATIVE_TYPE_DOUBLE || native_type == DPI_NATIVE_TYPE_FLOAT)) {
+        double d = native_type == DPI_NATIVE_TYPE_DOUBLE ? data->value.asDouble
+                                                         : (double)data->value.asFloat;
+        if (!isfinite(d)) {
+            write_err_msg(err_buf, err_buf_len, out_err_len, "column value is not a finite number");
+            return -1;
+        }
+        d = trunc(d);
+        if (d < -9223372036854775808.0 || d >= 9223372036854775808.0) {
+            write_err_msg(err_buf, err_buf_len, out_err_len, "column value overflows i64");
+            return -1;
+        }
+        *out_is_null = 0;
+        *out_val = (int64_t)d;
+    } else if (!data->isNull && native_type == DPI_NATIVE_TYPE_BYTES && data->value.asBytes.ptr) {
+        i64_parse_t parsed = parse_i64_trunc(data->value.asBytes.ptr, data->value.asBytes.length, out_val);
+        if (parsed != I64_OK) {
+            write_err_msg(err_buf, err_buf_len, out_err_len,
+                          parsed == I64_OVERFLOW ? "column value overflows i64"
+                                                 : "column value cannot be converted to i64");
+            return -1;
+        }
+        *out_is_null = 0;
+    } else {
+        /* NULL and integers have no fraction to drop. */
+        return blood_ora_stmt_get_i64(stmt, col_pos, out_is_null, out_val,
+                                      err_buf, err_buf_len, out_err_len);
     }
     if (out_err_len) {
         *out_err_len = 0;

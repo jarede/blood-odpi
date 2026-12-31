@@ -42,6 +42,13 @@ pub fn Stmt.bind_opt_timestamp(stmt: Stmt, pos: u32, val: Option<OracleTimestamp
     }
 }
 
+pub fn Stmt.bind_opt_date(stmt: Stmt, pos: u32, val: Option<OracleDate>) needs { OracleSys } fails { OracleError } {
+    match val {
+        .Some(v) => stmt.bind_date(pos, v)?,
+        .None => stmt.bind_null(pos)?,
+    }
+}
+
 pub fn Stmt.bind_opt_interval_ds(stmt: Stmt, pos: u32, val: Option<OracleIntervalDS>) needs { OracleSys } fails { OracleError } {
     match val {
         .Some(v) => stmt.bind_interval_ds(pos, v)?,
@@ -87,6 +94,13 @@ pub fn Stmt.bind_opt_clob_by_name(stmt: Stmt, name: str, val: Option<str>) needs
 pub fn Stmt.bind_opt_timestamp_by_name(stmt: Stmt, name: str, val: Option<OracleTimestamp>, with_tz: bool) needs { OracleSys } fails { OracleError } {
     match val {
         .Some(v) => stmt.bind_timestamp_by_name(name, v, with_tz)?,
+        .None => stmt.bind_null_by_name(name)?,
+    }
+}
+
+pub fn Stmt.bind_opt_date_by_name(stmt: Stmt, name: str, val: Option<OracleDate>) needs { OracleSys } fails { OracleError } {
+    match val {
+        .Some(v) => stmt.bind_date_by_name(name, v)?,
         .None => stmt.bind_null_by_name(name)?,
     }
 }

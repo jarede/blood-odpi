@@ -286,6 +286,30 @@ int32_t blood_ora_stmt_bind_timestamp(
     uint64_t *out_err_len
 );
 
+/* Binds an Oracle DATE at midnight. The caller validates the calendar date. */
+int32_t blood_ora_stmt_bind_date(
+    uint64_t stmt,
+    uint32_t pos,
+    int16_t year,
+    uint8_t month,
+    uint8_t day,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_bind_date_by_name(
+    uint64_t stmt,
+    const uint8_t *name,
+    size_t name_len,
+    int16_t year,
+    uint8_t month,
+    uint8_t day,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
 int32_t blood_ora_stmt_bind_i64_by_name(
     uint64_t stmt,
     const uint8_t *name,
@@ -557,6 +581,18 @@ int32_t blood_ora_stmt_get_timestamp(
 );
 
 int32_t blood_ora_stmt_get_i64(
+    uint64_t stmt,
+    uint32_t col_pos,
+    int32_t *out_is_null,
+    int64_t *out_val,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+/* Like blood_ora_stmt_get_i64, but drops any fractional part (toward zero).
+ * Values outside the int64_t range, non-finite values and non-numeric text fail. */
+int32_t blood_ora_stmt_get_i64_trunc(
     uint64_t stmt,
     uint32_t col_pos,
     int32_t *out_is_null,
