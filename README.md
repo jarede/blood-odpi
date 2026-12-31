@@ -90,7 +90,7 @@ Every operation below calls `OracleObserver.on_event` once, on success and on fa
 - **New `OracleObserver` requirement:** `Context.connect`, `Conn.commit`, `Conn.rollback`, `Tx.commit`, `Tx.rollback`, `Tx.rollback_if_uncommitted` and `Stmt.close` now need it. Add `blood_odpi.OracleObserver` to the `needs` of functions that call them. From 0.9.x, that is only the functions that do so without also executing SQL, plus their callers.
 - **`QueryEvent` has three new fields:** `failed`, `started_unix_ns` and `iterations` have defaults, so building one with the 0.9 fields still compiles. Destructuring it without `..` does not, and its `Show` output changed.
 - **More events:** `connect`, `fetch`, `commit` and `rollback` are new. A `fetch` event has the same label as its `execute`, so observers that group by label must also group by `op`. It is emitted late, so take its start from `started_unix_ns` rather than from the current time minus `duration_ns`.
-- **Optional timestamps:** `bind_opt_timestamp` and `bind_opt_timestamp_by_name` now bind `.None` as a `TIMESTAMP` NULL instead of a `VARCHAR2` one, so `COALESCE(:ts, date_col)` no longer fails with ORA-00932 and `NVL(:ts, date_col)` no longer compares dates as text.
+- **Typed NULLs:** `bind_opt_i64`, `bind_opt_f64`, `bind_opt_bytes`, `bind_opt_timestamp`, `bind_opt_interval_ds` and their `_by_name` variants now bind `.None` with the type a value would have, instead of `VARCHAR2`. `COALESCE(:n, number_col)` no longer fails with ORA-00932, and `NVL(:ts, date_col)` no longer compares dates as text. In exchange, a `.None` now fails wherever a value would, such as `bind_opt_i64` on a `DATE` column; use the helper that matches the column, or `bind_null`, which still binds `VARCHAR2`.
 - **`StderrLog` lines** end with new `failed=`, `started_unix_ns=` and (for array DML) `iterations=` fields.
 
 Coming from 0.8.x, also:
@@ -101,6 +101,8 @@ Coming from 0.8.x, also:
 ## Benchmarks
 
 Latest run: **`v0.6.0`** · **2026-12-29** · **Blood `0.0.26 (#26b18274)`** · **ODPI-C `v26.1.0`**
+
+No benchmark was run for `v0.10.0`, so these figures do not include its extra observer events and fetch timing.
 
 Tested against **Oracle Database 19c ATP** (`sa-saopaulo-1`, 1-way TLS) using **Oracle Instant Client 23.26**, identical SQL, `fetchArraySize = 1000`, and matching integrity checks across both drivers:
 

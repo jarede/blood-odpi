@@ -6,9 +6,12 @@ Apples-to-apples benchmark comparing `blood-odpi` (release build, ODPI-C `v26.1.
 
 | Date | `blood-odpi` | Blood Compiler | `python-oracledb` | Total Wall Time | Total CPU | Peak Memory | Artifact Size |
 |---|---|---|---|---:|---:|---:|---:|
+| **2026-12-31** | `v0.10.0` | `0.0.28` | not run | not measured | not measured | not measured | not measured |
 | **2026-12-29** | [`v0.6.0`](#v060--2026-12-29) (ext) | `0.0.26 (#26b18274)` | `26.2.0` (thick) | `6.94 s` (vs `8.98 s`) | `0.31 s` (vs `1.06 s`) | `14.7 MB` (vs `38.9 MB`) | `557 KB` (vs `32 MB`) |
 | **2026-12-29** | [`v0.5.0`](#v050--2026-12-29) | `0.0.26 (#26b18274)` | `26.2.0` (thick) | `5.17 s` (vs `5.91 s`) | `0.30 s` (vs `0.95 s`) | `16.7 MB` (vs `45.9 MB`) | `557 KB` (vs `32 MB`) |
 | **2026-12-29** | [`v0.1.0`](#v010--2026-12-29) | `0.0.26 (#26b18274)` | `26.2.0` (thick) | `5.45 s` (vs `6.06 s`) | `0.33 s` (vs `0.99 s`) | `18.5 MB` (vs `45.3 MB`) | `440 KB` (vs `32 MB`) |
+
+No benchmark was run for `v0.10.0`; its row only records the release. The release times every fetch call and emits more observer events, so do not assume the `v0.6.0` figures still hold.
 
 ---
 
