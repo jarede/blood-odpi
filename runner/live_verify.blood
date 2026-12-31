@@ -687,6 +687,8 @@ pub fn run_live_tests(cfg: blood_odpi.Config) -> u8 needs { blood_odpi.OracleSys
     }
     log_live("[live] phase 8 PASSED")
 
+    run_live_v010(ctx, cfg)?
+
     log_live("[live] ALL PHASES PASSED")
     0u8
 }
