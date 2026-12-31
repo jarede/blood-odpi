@@ -154,13 +154,13 @@ pub fn pool_exec(pool: Pool, sql: str, params: Vec<SqlValue>) -> u64 needs { Ora
 }
 
 pub layer SqlDb.OraclePool(pool: Pool): SqlDb needs { OracleSys, OracleObserver } {
-    pub fn query_all(sql: str, params: Vec<SqlValue>) -> Vec<Row> fails { OracleError } {
+    fn query_all(sql: str, params: Vec<SqlValue>) -> Vec<Row> fails { OracleError } {
         pool_query_all(pool, sql, params)?
     }
-    pub fn query_one(sql: str, params: Vec<SqlValue>) -> Option<Row> fails { OracleError } {
+    fn query_one(sql: str, params: Vec<SqlValue>) -> Option<Row> fails { OracleError } {
         pool_query_one(pool, sql, params)?
     }
-    pub fn exec(sql: str, params: Vec<SqlValue>) -> u64 fails { OracleError } {
+    fn exec(sql: str, params: Vec<SqlValue>) -> u64 fails { OracleError } {
         pool_exec(pool, sql, params)?
     }
 }

@@ -16,7 +16,7 @@ Unofficial native [ODPI-C](https://oracle.github.io/odpi/) (`v26.1.0`) database 
 
 ## Prerequisites
 
-- [Blood](https://github.com/anomalyco/blood) `>= 0.0.28`
+- [Blood](https://github.com/anomalyco/blood) `>= 0.0.29`
 - Oracle Instant Client (`libclntsh`) installed on the host at runtime (not required at compile time thanks to ODPI-C dynamic loading)
 - A C11 compiler (Xcode Command Line Tools on macOS, Clang/GCC on Linux)
 
@@ -43,7 +43,7 @@ blood build inventory_service.main -o build/inventory_service
 Add `blood-odpi` from a Git tag (with `--name blood_odpi`, `--caps=Stdio`, and `--allow-ffi`):
 
 ```sh
-blood pkg add --name blood_odpi --caps=Stdio --allow-ffi github:jarede/blood-odpi@v0.10.0
+blood pkg add --name blood_odpi --caps=Stdio --allow-ffi github:jarede/blood-odpi@v0.10.1
 ```
 
 `--name blood_odpi` is required because Blood cannot infer an underscore package name from the hyphenated `blood-odpi` repository URL. `--caps=Stdio` (`caps: [.Stdio]` in the consumer's `Dep`) is required because `blood_odpi.OracleObserver.StderrLog` logs to stderr via `std.sys.Stdio`. The root package (`blood_odpi`, `src: "src"`) exposes no `main` function and requires no host capabilities beyond `allow_ffi` and `.Stdio`.

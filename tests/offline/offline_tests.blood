@@ -1,7 +1,7 @@
 namespace blood_odpi
 
 layer OracleObserver.Record(log: view std.sync.Mutex<Vec<QueryEvent>>): OracleObserver {
-    pub fn on_event(ev: QueryEvent) {
+    fn on_event(ev: QueryEvent) {
         log.with { mut events => events.push(ev.clone()) }
     }
 }

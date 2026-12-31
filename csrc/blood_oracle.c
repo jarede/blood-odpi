@@ -176,7 +176,7 @@ int32_t blood_ora_context_create(
 
     dpiContextCreateParams params;
     memset(&params, 0, sizeof(params));
-    params.defaultDriverName = "blood-odpi : 0.10.0";
+    params.defaultDriverName = "blood-odpi : 0.10.1";
     if (lib_dir_c) {
         params.oracleClientLibDir = lib_dir_c;
     }

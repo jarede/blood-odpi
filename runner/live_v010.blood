@@ -5,7 +5,7 @@ namespace blood_odpi_runner
 priv const V10_TABLE: str = "test_ocb_v10"
 
 layer RecordEvents(log: view std.sync.Mutex<Vec<blood_odpi.QueryEvent>>): blood_odpi.OracleObserver {
-    pub fn on_event(ev: blood_odpi.QueryEvent) {
+    fn on_event(ev: blood_odpi.QueryEvent) {
         log.with { mut events => events.push(ev.clone()) }
     }
 }

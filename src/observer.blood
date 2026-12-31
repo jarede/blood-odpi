@@ -51,11 +51,11 @@ pub service OracleObserver {
 }
 
 pub layer OracleObserver.Noop: OracleObserver {
-    pub fn on_event(_ev: QueryEvent) {}
+    fn on_event(_ev: QueryEvent) {}
 }
 
 pub layer OracleObserver.StderrLog: OracleObserver needs { std.sys.Stdio } {
-    pub fn on_event(ev: QueryEvent) {
+    fn on_event(ev: QueryEvent) {
         std.sys.Stdio.eprintln(ev.log_line())
     }
 }
