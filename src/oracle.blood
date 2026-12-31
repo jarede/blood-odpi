@@ -616,8 +616,13 @@ pub fn Conn.set_current_schema(conn: Conn, schema: str) needs { OracleSys } fail
 }
 
 pub fn Conn.init_session(conn: Conn, stmts: [str]) needs { OracleSys, OracleObserver } fails { OracleError } {
+    conn.init_session_labeled(stmts, "")?
+}
+
+/// Runs every statement under the same label, which its events and errors carry.
+pub fn Conn.init_session_labeled(conn: Conn, stmts: [str], label: str) needs { OracleSys, OracleObserver } fails { OracleError } {
     for sql in stmts {
-        let _ = conn.exec_dml(sql)?
+        let _ = conn.exec_dml_labeled(sql, label)?
     }
 }
 
@@ -628,7 +633,11 @@ pub fn Conn.is_healthy(conn: Conn) -> bool needs { OracleSys } {
 }
 
 pub fn Conn.exec_dml(conn: Conn, sql: str) -> u64 needs { OracleSys, OracleObserver } fails { OracleError } {
-    let stmt = conn.prepare(sql)?
+    conn.exec_dml_labeled(sql, "")?
+}
+
+pub fn Conn.exec_dml_labeled(conn: Conn, sql: str, label: str) -> u64 needs { OracleSys, OracleObserver } fails { OracleError } {
+    let stmt = conn.prepare_labeled(sql, label)?
     defer stmt.close()
     let res = stmt.execute()?
     res.rows_affected

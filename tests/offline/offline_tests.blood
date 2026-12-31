@@ -347,3 +347,30 @@ priv fn opt_by_name_scenario() needs { OracleSys, OracleObserver } fails { Oracl
 test "get_opt_*_by_name returns None for absent columns and NULL" {
     provide { OracleSys, OracleObserver.Noop } { opt_by_name_scenario()? }
 }
+
+priv fn labeled_scenario() needs { OracleSys, OracleObserver } fails { OracleError } {
+    let ctx = Context.create("")?
+    defer ctx.close()
+    let conn = offline_connect(ctx, "app")?
+    defer conn.close()
+    conn.init_session_labeled(["DML 0", "DML 0"], "session.init")?
+    assert conn.exec_dml_labeled("DML 4", "orders.purge")? == 4u64
+    assert conn.exec_dml("DML 1")? == 1u64
+    match try conn.init_session_labeled(["ERR 2248", "DML 0"], "session.bad") {
+        .Ok(_) => assert false,
+        .Err(err) => assert err.label == "session.bad" && err.ora_code == 2248i32,
+    }
+}
+
+test "labelled init_session and exec_dml label events and errors" {
+    let log = std.sync.Mutex.new(Vec.new<QueryEvent>())
+    let outcome = provide { OracleSys, OracleObserver.Record(log) } { try labeled_scenario() }
+    let events = std.sync.Mutex.into_inner(move log)
+    outcome?
+    let labels: Vec<str> = Vec.new()
+    for ev in events {
+        labels.push(ev.label.clone())
+    }
+    // connect, two session statements, two DMLs, then the failing one, which stops the list.
+    assert std.text.join(labels, "|") == "|session.init|session.init|orders.purge||session.bad"
+}
