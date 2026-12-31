@@ -1196,6 +1196,7 @@ priv fn flush_fetch_event(stmt: Stmt) needs { OracleSys, OracleObserver } {
     let started_unix_ns: u64 = 0u64
     let failed: i32 = 0i32
     let ora_code: i32 = 0i32
+    let has_label: i32 = 0i32
     let label_len: u64 = 0u64
     OracleSys.stmt_fetch_stats(
         stmt.raw,
@@ -1205,6 +1206,7 @@ priv fn flush_fetch_event(stmt: Stmt) needs { OracleSys, OracleObserver } {
         mut started_unix_ns,
         mut failed,
         mut ora_code,
+        mut has_label,
         mut label_len,
     )
     if calls == 0u64 {
@@ -1212,7 +1214,7 @@ priv fn flush_fetch_event(stmt: Stmt) needs { OracleSys, OracleObserver } {
     }
     // `with_label` copies the handle, so the closed `Stmt` may not hold the label it ran with.
     let label = stmt.label.clone()
-    if label_len > 0u64 {
+    if has_label != 0i32 {
         let buf = Vec.filled(label_len, 0u8)
         let written: u64 = 0u64
         OracleSys.stmt_execution_label(stmt.raw, mut buf, mut written)

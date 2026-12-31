@@ -38,6 +38,7 @@ typedef struct {
 typedef struct {
     blood_ora_conn_t *conn;
     dpiStmt *dpi_stmt;
+    int32_t has_exec_label;
     char *exec_label;
     size_t exec_label_len;
     uint64_t fetch_calls;
@@ -1755,6 +1756,7 @@ void blood_ora_stmt_fetch_stats(
     uint64_t *out_started_unix_ns,
     int32_t *out_failed,
     int32_t *out_ora_code,
+    int32_t *out_has_label,
     uint64_t *out_label_len
 ) {
     if (stmt == 0) {
@@ -1768,6 +1770,7 @@ void blood_ora_stmt_fetch_stats(
     *out_started_unix_ns = wrap->fetch_started_unix_ns;
     *out_failed = wrap->fetch_failed;
     *out_ora_code = wrap->fetch_ora_code;
+    *out_has_label = wrap->has_exec_label;
     *out_label_len = (uint64_t)wrap->exec_label_len;
 }
 
@@ -1785,6 +1788,7 @@ void blood_ora_stmt_begin_execution(uint64_t stmt, const uint8_t *label, size_t 
     free(wrap->exec_label);
     wrap->exec_label = label_len > 0 ? dup_cstr(label, label_len) : NULL;
     wrap->exec_label_len = wrap->exec_label ? label_len : 0;
+    wrap->has_exec_label = 1;
 }
 
 void blood_ora_stmt_execution_label(

@@ -476,6 +476,7 @@ pub shareable extern service OracleSys {
         mut out_started_unix_ns: u64,
         mut out_failed: i32,
         mut out_ora_code: i32,
+        mut out_has_label: i32,
         mut out_label_len: u64,
     ) = "blood_ora_stmt_fetch_stats";
 

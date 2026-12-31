@@ -506,7 +506,9 @@ int32_t blood_ora_stmt_fetch(
 
 /* Fetch counters accumulated since the last blood_ora_stmt_begin_execution:
  * calls, rows read, and time summed over dpiStmt_fetch. *out_failed is 1 when a
- * fetch failed, with its ORA code (0 for a client-side error) in *out_ora_code. */
+ * fetch failed, with its ORA code (0 for a client-side error) in *out_ora_code.
+ * *out_has_label is 1 when begin_execution set the label, even to an empty one;
+ * a cursor opened by PL/SQL has none. */
 void blood_ora_stmt_fetch_stats(
     uint64_t stmt,
     uint64_t *out_calls,
@@ -515,6 +517,7 @@ void blood_ora_stmt_fetch_stats(
     uint64_t *out_started_unix_ns,
     int32_t *out_failed,
     int32_t *out_ora_code,
+    int32_t *out_has_label,
     uint64_t *out_label_len
 );
 
