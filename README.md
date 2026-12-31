@@ -62,7 +62,7 @@ It connects, pings, runs `SELECT 1 FROM DUAL`, reads `v$version`, and executes a
 - **Session instrumentation & health:** `Context.client_version()`, `Conn.server_version()`, `Conn.set_module()`, `set_action()`, `set_client_identifier()`, `set_client_info()`, `set_current_schema()`, `init_session(stmts)` / `init_session_labeled(stmts, label)`, and `Conn.is_healthy()`.
 - **Structured errors:** `OracleError` exposes numeric `ora_code`, SQL `offset` (from ODPI-C), optional statement `label` (`Conn.prepare_labeled` / `Stmt.with_label`, without leaking SQL text), and `is_recoverable` with helpers (`is_unique_violation`, `is_resource_busy`, `is_table_or_view_not_found`, `is_call_timeout`, `is_connection_lost`).
 - **Validation & resilience:** `Stmt.parse()` (`DPI_MODE_EXEC_PARSE_ONLY`), `Stmt.describe()` (`DPI_MODE_EXEC_DESCRIBE_ONLY`), `set_call_timeout(ms)`, `set_stmt_cache_size(n)`, `break_execution()`, `execute_autocommit()`, `exec_dml()` / `exec_dml_labeled(sql, label)`, `Conn.rollback_quiet()` (returns the failure as an `Option` instead of raising it), and `Tx` rollback guard helper.
-- **Full Oracle types & dynamic buffers:** Dynamic-resizing `get_str` / `get_bytes` (no 16 KB truncation), strict `get_i64` (rejects fractional numbers, invalid strings, and overflow), `get_i64_trunc` (drops the fraction toward zero, still rejects overflow), `OracleDate` with `bind_date` (a real `DATE` bind at midnight, no time zone), inline `CLOB` / `NCLOB` / `BLOB` bind & fetch (up to 1 GiB, temp-LOB fallback above 1 GiB), `OracleTimestamp` (`DATE` / `TIMESTAMP` / `TIMESTAMP WITH TIME ZONE` + `to_iso8601`), `OracleIntervalDS` (`INTERVAL DAY TO SECOND` + `to_iso_str`), exact `NUMBER` via `define_as_str`, `define_as_bytes` for `RAW`, `last_rowid()`, and `col_info()`.
+- **Full Oracle types & dynamic buffers:** Dynamic-resizing `get_str` / `get_bytes` (no 16 KB truncation), strict `get_i64` (rejects fractional numbers, invalid strings, and overflow), `get_i64_trunc` (drops the fraction toward zero, exact for any `NUMBER`, still rejects overflow), `OracleDate` with `bind_date` (a real `DATE` bind at midnight, no time zone), inline `CLOB` / `NCLOB` / `BLOB` bind & fetch (up to 1 GiB, temp-LOB fallback above 1 GiB), `OracleTimestamp` (`DATE` / `TIMESTAMP` / `TIMESTAMP WITH TIME ZONE` + `to_iso8601`), `OracleIntervalDS` (`INTERVAL DAY TO SECOND` + `to_iso_str`), exact `NUMBER` via `define_as_str`, `define_as_bytes` for `RAW`, `last_rowid()`, and `col_info()`.
 - **Named binds, optionals, columns & array DML:** Positional (`:1`) and named (`:name` or `name`) binds; optional bind helpers (`bind_opt_*` and `bind_opt_*_by_name`); cached case-insensitive column-by-name lookup (`ColMap`, `Stmt.col_map`, `Stmt.get_*_by_name`, and `Stmt.get_opt_*_by_name`, which return `.None` when the query does not select the column); bulk array binds (`bind_{i64,f64,str}_array`) + `execute_many_ext` with `batch_errors` and `array_dml_rowcounts`.
 - **PL/SQL & collections:** `Var` handles (`i64`, `f64`, `str`, `bytes`, `timestamp`, `cursor`) for `OUT`, `IN OUT`, `RETURNING ... INTO`, and `SYS_REFCURSOR` (`get_cursor()`); `build_call_proc_sql` / `build_call_func_sql`; cached Oracle object collections (`SYS.ODCINUMBERLIST`, `SYS.ODCIVARCHAR2LIST`).
 - **Effects & streaming:** Automatic `OracleObserver` telemetry (`Noop`, `StderrLog`; see [Observer events](#observer-events)), `SqlDb` adapter service with `SqlDb.OraclePool` layer, and bounded cursor streaming via `Stmt.fetch_chunk(max_rows, num_cols)`.
@@ -79,6 +79,7 @@ Every operation below calls `OracleObserver.on_event` once, on success and on fa
 | `fetch` | one per executed cursor that was fetched from, including through `fetch_chunk` | rows read |
 | `commit`, `rollback` | `Conn` and `Tx`, including `rollback_quiet` and `rollback_if_uncommitted` | 0 |
 
+- `execute_many_ext` with `batch_errors` has `failed` false even when rows were rejected, because the call itself succeeds. Compare `rows_affected` with what you expected, or read `BatchResult.errors`.
 - `fetch` is emitted when the statement is closed or executed again. Its `duration_ns` sums the time inside the fetch calls, not the time spent processing rows.
 - `started_unix_ns` is the wall-clock start; `duration_ns` comes from a monotonic clock.
 - Use `failed` to detect failures. Client-side errors (`DPI-…`) have no ORA code, so `ora_code` can be 0 on a failure.
@@ -86,10 +87,16 @@ Every operation below calls `OracleObserver.on_event` once, on success and on fa
 
 ## Upgrading to 0.10.0
 
-- **New `OracleObserver` requirement:** `Context.connect`, `Conn.commit`, `Conn.rollback`, `Tx.commit`, `Tx.rollback`, `Tx.rollback_if_uncommitted` and `Stmt.close` now need it. Add `blood_odpi.OracleObserver` to the `needs` of functions that call them, and provide a layer (`OracleObserver.Noop` for none) at the root. From 0.8.x, adding it next to every `blood_odpi.OracleSys` is enough.
+- **New `OracleObserver` requirement:** `Context.connect`, `Conn.commit`, `Conn.rollback`, `Tx.commit`, `Tx.rollback`, `Tx.rollback_if_uncommitted` and `Stmt.close` now need it. Add `blood_odpi.OracleObserver` to the `needs` of functions that call them. From 0.9.x, that is only the functions that do so without also executing SQL, plus their callers.
 - **`QueryEvent` has three new fields:** `failed`, `started_unix_ns` and `iterations` have defaults, so building one with the 0.9 fields still compiles. Destructuring it without `..` does not, and its `Show` output changed.
-- **More events:** observers that count or sum events should filter by `op`, since `connect`, `fetch`, `commit` and `rollback` are new.
+- **More events:** `connect`, `fetch`, `commit` and `rollback` are new. A `fetch` event has the same label as its `execute`, so observers that group by label must also group by `op`. It is emitted late, so take its start from `started_unix_ns` rather than from the current time minus `duration_ns`.
+- **Optional timestamps:** `bind_opt_timestamp` and `bind_opt_timestamp_by_name` now bind `.None` as a `TIMESTAMP` NULL instead of a `VARCHAR2` one, so `COALESCE(:ts, date_col)` no longer fails with ORA-00932 and `NVL(:ts, date_col)` no longer compares dates as text.
 - **`StderrLog` lines** end with new `failed=`, `started_unix_ns=` and (for array DML) `iterations=` fields.
+
+Coming from 0.8.x, also:
+
+- **Provide an observer at the root:** every `provide` block with `blood_odpi.OracleSys` needs an `OracleObserver` layer too, `blood_odpi.OracleObserver.Noop` if you do not want events. Since 0.9.0 executing SQL requires it, so add `blood_odpi.OracleObserver` next to every `blood_odpi.OracleSys` in `needs`.
+- **`get_i64` no longer truncates (0.9.0):** it fails on a `NUMBER` with a fraction, where 0.8.x dropped the fraction. This compiles unchanged, and code that replaces the failure with a default, such as `?? 0`, silently reads 0. Use `get_i64_trunc` wherever a column may have a fraction.
 
 ## Benchmarks
 
@@ -132,6 +139,7 @@ See full methodology, per-operation latency, the extended feature benchmark (poo
 - `tests/offline/` — Offline suite: the real Blood sources and C shim over fake ODPI-C calls (`tests/offline/run.sh`, no database needed)
 - `bench/` — Synthetic schema (`schema.sql`), `python_bench.py`, `python_bench_ext.py`, and results (`RESULTS.md`)
 - `csrc/blood_oracle.{h,c}` — Flat C11 shim wrapping ODPI-C
+- `csrc/odpi_number.{h,c}` — Exact `NUMBER` access; the only code that uses ODPI-C internals
 - `vendor/odpi/` — Vendored ODPI-C `v26.1.0` (Apache-2.0 / UPL)
 
 ## License
