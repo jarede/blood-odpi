@@ -181,12 +181,17 @@ pub struct OracleDate {
     pub day: u8,
 }
 
-/// Whether Oracle can store the date: years -4712 to 9999 except 0, Julian leap years before 1583.
+/// Whether Oracle can store the date. It has no year 0, no 29 February in -4712 and none of the
+/// ten days dropped by the Gregorian reform; it stores each of those as 0000-00-00.
 pub fn OracleDate.is_valid(d: OracleDate) -> bool {
     if d.year < -4712i16 || d.year > 9999i16 || d.year == 0i16 {
         return false
     }
-    let leap = d.year % 4i16 == 0i16
+    if d.year == 1582i16 && d.month == 10u8 && d.day > 4u8 && d.day < 15u8 {
+        return false
+    }
+    let leap = d.year != -4712i16
+        && d.year % 4i16 == 0i16
         && (d.year < 1583i16 || d.year % 100i16 != 0i16 || d.year % 400i16 == 0i16)
     let days = match d.month {
         2u8 => if leap { 29u8 } else { 28u8 },
@@ -2011,7 +2016,19 @@ test "OracleDate.is_valid follows the calendar" {
         (2026i16, 4u8, 31u8, false),
         (2026i16, 13u8, 1u8, false),
         (2026i16, 1u8, 0u8, false),
+        (1582i16, 10u8, 4u8, true),
+        (1582i16, 10u8, 5u8, false),
+        (1582i16, 10u8, 14u8, false),
+        (1582i16, 10u8, 15u8, true),
+        (1582i16, 9u8, 10u8, true),
         (0i16, 1u8, 1u8, false),
+        (-4i16, 2u8, 29u8, true),
+        (-5i16, 2u8, 29u8, false),
+        (-4708i16, 2u8, 29u8, true),
+        (-4712i16, 1u8, 1u8, true),
+        (-4712i16, 2u8, 28u8, true),
+        (-4712i16, 2u8, 29u8, false),
+        (-4713i16, 12u8, 31u8, false),
         (10000i16, 1u8, 1u8, false),
     ]
     for (year, month, day, want) in cases {
