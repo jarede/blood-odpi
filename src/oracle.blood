@@ -489,6 +489,13 @@ pub fn Conn.rollback(conn: Conn) needs { OracleSys, OracleObserver } fails { Ora
     rollback_raw(conn.raw, "conn_rollback")?
 }
 
+/// Rolls back without failing, for error handlers that must not mask the original error.
+/// Returns the rollback failure, if any, so the caller can log it.
+pub fn Conn.rollback_quiet(conn: Conn) -> Option<OracleError> needs { OracleSys, OracleObserver } {
+    let outcome = try conn.rollback()
+    std.Result.err(move outcome)
+}
+
 pub fn Conn.set_call_timeout(conn: Conn, timeout_ms: u32) needs { OracleSys } fails { OracleError } {
     let err_buf = [0u8; 1024]
     let err_len: u64 = 0u64

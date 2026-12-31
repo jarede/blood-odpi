@@ -132,3 +132,28 @@ test "connect events carry no credentials or connect string" {
         }
     }
 }
+
+priv fn rollback_quiet_as(user: str) -> Option<OracleError> needs { OracleSys, OracleObserver } fails { OracleError } {
+    let ctx = Context.create("")?
+    defer ctx.close()
+    let conn = offline_connect(ctx, user)?
+    defer conn.close()
+    conn.rollback_quiet()
+}
+
+test "rollback_quiet returns the failure and still emits the event" {
+    let log = std.sync.Mutex.new(Vec.new<QueryEvent>())
+    let ok = provide { OracleSys, OracleObserver.Record(log) } { try rollback_quiet_as("app") }
+    let lost = provide { OracleSys, OracleObserver.Record(log) } { try rollback_quiet_as("lost") }
+    let events = std.sync.Mutex.into_inner(move log)
+    assert ok? is .None
+    let .Some(err) = lost? else {
+        assert false
+        return
+    }
+    assert err.op == "conn_rollback"
+    assert err.ora_code == 3113i32
+    assert ops_of(events) == "connect rollback connect rollback"
+    assert !events[1].failed
+    assert events[3].failed
+}
