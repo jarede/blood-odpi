@@ -173,6 +173,35 @@ pub struct OracleTimestamp {
     pub tz_minute_offset: i8,
 }
 
+/// A calendar date with no time of day or time zone.
+@derive(std.Copy, std.Eq, std.Show)
+pub struct OracleDate {
+    pub year: i16,
+    pub month: u8,
+    pub day: u8,
+}
+
+/// Whether Oracle can store the date. It has no year 0, no 29 February in -4712 and none of the
+/// ten days dropped by the Gregorian reform; it stores each of those as 0000-00-00.
+pub fn OracleDate.is_valid(d: OracleDate) -> bool {
+    if d.year < -4712i16 || d.year > 9999i16 || d.year == 0i16 {
+        return false
+    }
+    if d.year == 1582i16 && d.month == 10u8 && d.day > 4u8 && d.day < 15u8 {
+        return false
+    }
+    let leap = d.year != -4712i16
+        && d.year % 4i16 == 0i16
+        && (d.year < 1583i16 || d.year % 100i16 != 0i16 || d.year % 400i16 == 0i16)
+    let days = match d.month {
+        2u8 => if leap { 29u8 } else { 28u8 },
+        4u8 | 6u8 | 9u8 | 11u8 => 30u8,
+        1u8 | 3u8 | 5u8 | 7u8 | 8u8 | 10u8 | 12u8 => 31u8,
+        _ => 0u8,
+    }
+    d.day >= 1u8 && d.day <= days
+}
+
 priv fn pad2(v: u64) -> str {
     if v < 10u64 {
         "0$v"
@@ -330,7 +359,8 @@ pub fn Context.create(client_lib_dir: str) -> Context needs { OracleSys } fails 
     Context { raw: out_ctx }
 }
 
-pub fn Context.connect(ctx: Context, cfg: Config) -> Conn needs { OracleSys } fails { OracleError } {
+pub fn Context.connect(ctx: Context, cfg: Config) -> Conn needs { OracleSys, OracleObserver } fails { OracleError } {
+    let span = start_span()
     let out_conn: u64 = 0u64
     let err_buf = [0u8; 1024]
     let err_len: u64 = 0u64
@@ -347,8 +377,11 @@ pub fn Context.connect(ctx: Context, cfg: Config) -> Conn needs { OracleSys } fa
         mut err_len,
     )
     if rc != 0i32 || out_conn == 0u64 {
-        fail make_err("conn_create", err_buf, err_len)
+        let err = make_err("conn_create", err_buf, err_len)
+        emit_op("connect", "", span, 0u64, 0u32, .Some(err.ora_code))
+        fail err
     }
+    emit_op("connect", "", span, 0u64, 0u32, .None)
     Conn { raw: out_conn }
 }
 
@@ -451,22 +484,45 @@ pub fn Conn.ping(conn: Conn) needs { OracleSys } fails { OracleError } {
     }
 }
 
-pub fn Conn.commit(conn: Conn) needs { OracleSys } fails { OracleError } {
+priv fn commit_raw(raw_conn: u64, err_op: str) needs { OracleSys, OracleObserver } fails { OracleError } {
+    let span = start_span()
     let err_buf = [0u8; 1024]
     let err_len: u64 = 0u64
-    let rc = OracleSys.conn_commit(conn.raw, mut err_buf, mut err_len)
+    let rc = OracleSys.conn_commit(raw_conn, mut err_buf, mut err_len)
     if rc != 0i32 {
-        fail make_err("conn_commit", err_buf, err_len)
+        let err = make_err(err_op, err_buf, err_len)
+        emit_op("commit", "", span, 0u64, 0u32, .Some(err.ora_code))
+        fail err
     }
+    emit_op("commit", "", span, 0u64, 0u32, .None)
 }
 
-pub fn Conn.rollback(conn: Conn) needs { OracleSys } fails { OracleError } {
+priv fn rollback_raw(raw_conn: u64, err_op: str) needs { OracleSys, OracleObserver } fails { OracleError } {
+    let span = start_span()
     let err_buf = [0u8; 1024]
     let err_len: u64 = 0u64
-    let rc = OracleSys.conn_rollback(conn.raw, mut err_buf, mut err_len)
+    let rc = OracleSys.conn_rollback(raw_conn, mut err_buf, mut err_len)
     if rc != 0i32 {
-        fail make_err("conn_rollback", err_buf, err_len)
+        let err = make_err(err_op, err_buf, err_len)
+        emit_op("rollback", "", span, 0u64, 0u32, .Some(err.ora_code))
+        fail err
     }
+    emit_op("rollback", "", span, 0u64, 0u32, .None)
+}
+
+pub fn Conn.commit(conn: Conn) needs { OracleSys, OracleObserver } fails { OracleError } {
+    commit_raw(conn.raw, "conn_commit")?
+}
+
+pub fn Conn.rollback(conn: Conn) needs { OracleSys, OracleObserver } fails { OracleError } {
+    rollback_raw(conn.raw, "conn_rollback")?
+}
+
+/// Rolls back without failing, for error handlers that must not mask the original error.
+/// Returns the rollback failure, if any, so the caller can log it.
+pub fn Conn.rollback_quiet(conn: Conn) -> Option<OracleError> needs { OracleSys, OracleObserver } {
+    let outcome = try conn.rollback()
+    std.Result.err(move outcome)
 }
 
 pub fn Conn.set_call_timeout(conn: Conn, timeout_ms: u32) needs { OracleSys } fails { OracleError } {
@@ -565,8 +621,13 @@ pub fn Conn.set_current_schema(conn: Conn, schema: str) needs { OracleSys } fail
 }
 
 pub fn Conn.init_session(conn: Conn, stmts: [str]) needs { OracleSys, OracleObserver } fails { OracleError } {
+    conn.init_session_labeled(stmts, "")?
+}
+
+/// Runs every statement under the same label, which its events and errors carry.
+pub fn Conn.init_session_labeled(conn: Conn, stmts: [str], label: str) needs { OracleSys, OracleObserver } fails { OracleError } {
     for sql in stmts {
-        let _ = conn.exec_dml(sql)?
+        let _ = conn.exec_dml_labeled(sql, label)?
     }
 }
 
@@ -577,7 +638,11 @@ pub fn Conn.is_healthy(conn: Conn) -> bool needs { OracleSys } {
 }
 
 pub fn Conn.exec_dml(conn: Conn, sql: str) -> u64 needs { OracleSys, OracleObserver } fails { OracleError } {
-    let stmt = conn.prepare(sql)?
+    conn.exec_dml_labeled(sql, "")?
+}
+
+pub fn Conn.exec_dml_labeled(conn: Conn, sql: str, label: str) -> u64 needs { OracleSys, OracleObserver } fails { OracleError } {
+    let stmt = conn.prepare_labeled(sql, label)?
     defer stmt.close()
     let res = stmt.execute()?
     res.rows_affected
@@ -587,31 +652,20 @@ pub fn Conn.begin_tx(conn: Conn) -> Tx {
     Tx { raw_conn: conn.raw, committed: false }
 }
 
-pub fn Tx.commit(mut tx: Tx) needs { OracleSys } fails { OracleError } {
-    let err_buf = [0u8; 1024]
-    let err_len: u64 = 0u64
-    let rc = OracleSys.conn_commit(tx.raw_conn, mut err_buf, mut err_len)
-    if rc != 0i32 {
-        fail make_err("tx_commit", err_buf, err_len)
-    }
+pub fn Tx.commit(mut tx: Tx) needs { OracleSys, OracleObserver } fails { OracleError } {
+    commit_raw(tx.raw_conn, "tx_commit")?
     tx.committed = true
 }
 
-pub fn Tx.rollback(mut tx: Tx) needs { OracleSys } fails { OracleError } {
-    let err_buf = [0u8; 1024]
-    let err_len: u64 = 0u64
-    let rc = OracleSys.conn_rollback(tx.raw_conn, mut err_buf, mut err_len)
-    if rc != 0i32 {
-        fail make_err("tx_rollback", err_buf, err_len)
-    }
+pub fn Tx.rollback(mut tx: Tx) needs { OracleSys, OracleObserver } fails { OracleError } {
+    rollback_raw(tx.raw_conn, "tx_rollback")?
     tx.committed = true
 }
 
-pub fn Tx.rollback_if_uncommitted(tx: Tx) needs { OracleSys } {
+/// Discards a rollback failure; an observer still sees it as a failed `rollback` event.
+pub fn Tx.rollback_if_uncommitted(tx: Tx) needs { OracleSys, OracleObserver } {
     if !tx.committed {
-        let err_buf = [0u8; 1024]
-        let err_len: u64 = 0u64
-        let _ = OracleSys.conn_rollback(tx.raw_conn, mut err_buf, mut err_len)
+        let _ = try rollback_raw(tx.raw_conn, "tx_rollback")
     }
 }
 
@@ -718,6 +772,38 @@ pub fn Stmt.bind_timestamp(stmt: Stmt, pos: u32, ts: OracleTimestamp, with_tz: b
     )
     if rc != 0i32 {
         fail make_stmt_err("stmt_bind_timestamp", stmt.label, err_buf, err_len)
+    }
+}
+
+// ODPI-C writes DATE fields unchecked, so an impossible date would reach the server as is.
+priv fn require_valid_date(op: str, label: str, d: OracleDate) fails { OracleError } {
+    if !d.is_valid() {
+        fail OracleError.with_context(op, label, 0i32, 0u32, false, "not a calendar date")
+    }
+}
+
+/// Binds an Oracle `DATE` at midnight. Unlike a `TIMESTAMP` bind, comparing it with a `DATE`
+/// column does not convert the column, so an index on it stays usable.
+pub fn Stmt.bind_date(stmt: Stmt, pos: u32, d: OracleDate) needs { OracleSys } fails { OracleError } {
+    require_valid_date("stmt_bind_date", stmt.label, d)?
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.stmt_bind_date(stmt.raw, pos, d.year, d.month, d.day, mut err_buf, mut err_len)
+    if rc != 0i32 {
+        fail make_stmt_err("stmt_bind_date", stmt.label, err_buf, err_len)
+    }
+}
+
+pub fn Stmt.bind_date_by_name(stmt: Stmt, name: str, d: OracleDate) needs { OracleSys } fails { OracleError } {
+    require_valid_date("stmt_bind_date_by_name", stmt.label, d)?
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let name_bytes = std.bytes.of_str(name)
+    let rc = OracleSys.stmt_bind_date_by_name(
+        stmt.raw, name_bytes, d.year, d.month, d.day, mut err_buf, mut err_len,
+    )
+    if rc != 0i32 {
+        fail make_stmt_err("stmt_bind_date_by_name", stmt.label, err_buf, err_len)
     }
 }
 
@@ -1102,8 +1188,58 @@ pub fn Stmt.describe(stmt: Stmt) -> u32 needs { OracleSys } fails { OracleError 
     num_cols
 }
 
+/// Reports the rows read since the last execution as one `fetch` event, if any fetch was attempted.
+priv fn flush_fetch_event(stmt: Stmt) needs { OracleSys, OracleObserver } {
+    let calls: u64 = 0u64
+    let rows: u64 = 0u64
+    let duration_ns: u64 = 0u64
+    let started_unix_ns: u64 = 0u64
+    let failed: i32 = 0i32
+    let ora_code: i32 = 0i32
+    let has_label: i32 = 0i32
+    let label_len: u64 = 0u64
+    OracleSys.stmt_fetch_stats(
+        stmt.raw,
+        mut calls,
+        mut rows,
+        mut duration_ns,
+        mut started_unix_ns,
+        mut failed,
+        mut ora_code,
+        mut has_label,
+        mut label_len,
+    )
+    if calls == 0u64 {
+        return
+    }
+    // `with_label` copies the handle, so the closed `Stmt` may not hold the label it ran with.
+    let label = stmt.label.clone()
+    if has_label != 0i32 {
+        let buf = Vec.filled(label_len, 0u8)
+        let written: u64 = 0u64
+        OracleSys.stmt_execution_label(stmt.raw, mut buf, mut written)
+        label = decode_utf8_prefix(buf, written)
+    }
+    OracleObserver.on_event(QueryEvent {
+        op: "fetch",
+        label,
+        duration_ns,
+        rows_affected: rows,
+        ora_code,
+        failed: failed != 0i32,
+        started_unix_ns,
+    })
+}
+
+priv fn begin_execution(stmt: Stmt) needs { OracleSys, OracleObserver } {
+    flush_fetch_event(stmt)
+    let label_bytes = std.bytes.of_str(stmt.label)
+    OracleSys.stmt_begin_execution(stmt.raw, label_bytes)
+}
+
 pub fn Stmt.execute(stmt: Stmt) -> ExecResult needs { OracleSys, OracleObserver } fails { OracleError } {
-    let t0 = now_ns()
+    begin_execution(stmt)
+    let span = start_span()
     let num_cols: u32 = 0u32
     let rows_affected: u64 = 0u64
     let err_buf = [0u8; 1024]
@@ -1115,30 +1251,18 @@ pub fn Stmt.execute(stmt: Stmt) -> ExecResult needs { OracleSys, OracleObserver 
         mut err_buf,
         mut err_len,
     )
-    let dur = now_ns() - t0
     if rc != 0i32 {
         let err = make_stmt_err("stmt_execute", stmt.label, err_buf, err_len)
-        OracleObserver.on_event(QueryEvent {
-            op: "execute",
-            label: stmt.label.clone(),
-            duration_ns: dur,
-            rows_affected: 0u64,
-            ora_code: err.ora_code,
-        })
+        emit_op("execute", stmt.label, span, 0u64, 0u32, .Some(err.ora_code))
         fail err
     }
-    OracleObserver.on_event(QueryEvent {
-        op: "execute",
-        label: stmt.label.clone(),
-        duration_ns: dur,
-        rows_affected,
-        ora_code: 0i32,
-    })
+    emit_op("execute", stmt.label, span, rows_affected, 0u32, .None)
     ExecResult { num_cols, rows_affected }
 }
 
 pub fn Stmt.execute_autocommit(stmt: Stmt) -> ExecResult needs { OracleSys, OracleObserver } fails { OracleError } {
-    let t0 = now_ns()
+    begin_execution(stmt)
+    let span = start_span()
     let num_cols: u32 = 0u32
     let rows_affected: u64 = 0u64
     let err_buf = [0u8; 1024]
@@ -1151,25 +1275,12 @@ pub fn Stmt.execute_autocommit(stmt: Stmt) -> ExecResult needs { OracleSys, Orac
         mut err_buf,
         mut err_len,
     )
-    let dur = now_ns() - t0
     if rc != 0i32 {
         let err = make_stmt_err("stmt_execute_autocommit", stmt.label, err_buf, err_len)
-        OracleObserver.on_event(QueryEvent {
-            op: "execute_autocommit",
-            label: stmt.label.clone(),
-            duration_ns: dur,
-            rows_affected: 0u64,
-            ora_code: err.ora_code,
-        })
+        emit_op("execute_autocommit", stmt.label, span, 0u64, 0u32, .Some(err.ora_code))
         fail err
     }
-    OracleObserver.on_event(QueryEvent {
-        op: "execute_autocommit",
-        label: stmt.label.clone(),
-        duration_ns: dur,
-        rows_affected,
-        ora_code: 0i32,
-    })
+    emit_op("execute_autocommit", stmt.label, span, rows_affected, 0u32, .None)
     ExecResult { num_cols, rows_affected }
 }
 
@@ -1354,6 +1465,31 @@ pub fn Stmt.get_i64(stmt: Stmt, col_pos: u32) -> Option<i64> needs { OracleSys }
     .Some(val)
 }
 
+/// Reads a number as `i64`, dropping any fractional part (2.7 is 2, -2.7 is -2). `get_i64` rejects
+/// fractions instead. Exact for every `NUMBER`, whatever its digits or the session's NLS settings.
+/// Text columns must use `.` as the decimal separator.
+pub fn Stmt.get_i64_trunc(stmt: Stmt, col_pos: u32) -> Option<i64> needs { OracleSys } fails { OracleError } {
+    let is_null: i32 = 0i32
+    let val: i64 = 0i64
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.stmt_get_i64_trunc(
+        stmt.raw,
+        col_pos,
+        mut is_null,
+        mut val,
+        mut err_buf,
+        mut err_len,
+    )
+    if rc != 0i32 {
+        fail make_stmt_err("stmt_get_i64_trunc", stmt.label, err_buf, err_len)
+    }
+    if is_null != 0i32 {
+        return .None
+    }
+    .Some(val)
+}
+
 pub fn Stmt.get_f64(stmt: Stmt, col_pos: u32) -> Option<f64> needs { OracleSys } fails { OracleError } {
     let is_null: i32 = 0i32
     let val: f64 = 0.0
@@ -1376,7 +1512,8 @@ pub fn Stmt.get_f64(stmt: Stmt, col_pos: u32) -> Option<f64> needs { OracleSys }
     .Some(val)
 }
 
-pub fn Stmt.close(stmt: Stmt) needs { OracleSys } {
+pub fn Stmt.close(stmt: Stmt) needs { OracleSys, OracleObserver } {
+    flush_fetch_event(stmt)
     OracleSys.stmt_close(stmt.raw)
 }
 
@@ -1454,7 +1591,8 @@ pub fn Stmt.bind_str_array(stmt: Stmt, pos: u32, vals: Vec<str>) needs { OracleS
 }
 
 pub fn Stmt.execute_many(stmt: Stmt, num_iters: u32) -> u64 needs { OracleSys, OracleObserver } fails { OracleError } {
-    let t0 = now_ns()
+    begin_execution(stmt)
+    let span = start_span()
     let rows_affected: u64 = 0u64
     let err_buf = [0u8; 1024]
     let err_len: u64 = 0u64
@@ -1465,28 +1603,17 @@ pub fn Stmt.execute_many(stmt: Stmt, num_iters: u32) -> u64 needs { OracleSys, O
         mut err_buf,
         mut err_len,
     )
-    let dur = now_ns() - t0
     if rc != 0i32 {
         let err = make_stmt_err("stmt_execute_many", stmt.label, err_buf, err_len)
-        OracleObserver.on_event(QueryEvent {
-            op: "execute_many",
-            label: stmt.label.clone(),
-            duration_ns: dur,
-            rows_affected: 0u64,
-            ora_code: err.ora_code,
-        })
+        emit_op("execute_many", stmt.label, span, 0u64, num_iters, .Some(err.ora_code))
         fail err
     }
-    OracleObserver.on_event(QueryEvent {
-        op: "execute_many",
-        label: stmt.label.clone(),
-        duration_ns: dur,
-        rows_affected,
-        ora_code: 0i32,
-    })
+    emit_op("execute_many", stmt.label, span, rows_affected, num_iters, .None)
     rows_affected
 }
 
+/// With `batch_errors`, rejected rows do not fail the call: they are listed in `BatchResult.errors`,
+/// and the event has `failed` false and `rows_affected` counting only the accepted rows.
 pub fn Stmt.execute_many_ext(
     stmt: Stmt,
     num_iters: u32,
@@ -1494,6 +1621,27 @@ pub fn Stmt.execute_many_ext(
     batch_errors: bool,
     array_dml_rowcounts: bool,
 ) -> BatchResult needs { OracleSys, OracleObserver } fails { OracleError } {
+    begin_execution(stmt)
+    let span = start_span()
+    match try run_batch(stmt, num_iters, autocommit, batch_errors, array_dml_rowcounts) {
+        .Ok(res) => {
+            emit_op("execute_many_ext", stmt.label, span, res.rows_affected, num_iters, .None)
+            res
+        },
+        .Err(err) => {
+            emit_op("execute_many_ext", stmt.label, span, 0u64, num_iters, .Some(err.ora_code))
+            fail err
+        },
+    }
+}
+
+priv fn run_batch(
+    stmt: Stmt,
+    num_iters: u32,
+    autocommit: bool,
+    batch_errors: bool,
+    array_dml_rowcounts: bool,
+) -> BatchResult needs { OracleSys } fails { OracleError } {
     let flags: u32 = 0u32
     if autocommit {
         flags = flags + MODE_EXEC_COMMIT_ON_SUCCESS
@@ -1504,7 +1652,6 @@ pub fn Stmt.execute_many_ext(
     if array_dml_rowcounts {
         flags = flags + MODE_EXEC_ARRAY_DML_ROWCOUNTS
     }
-    let t0 = now_ns()
     let rows_affected: u64 = 0u64
     let row_counts_len: u32 = 0u32
     let err_count: u32 = 0u32
@@ -1515,25 +1662,9 @@ pub fn Stmt.execute_many_ext(
         mut rows_affected, mut row_counts_len, mut err_count,
         mut err_buf, mut err_len,
     )
-    let dur = now_ns() - t0
     if rc != 0i32 {
-        let err = make_stmt_err("stmt_execute_many_ext", stmt.label, err_buf, err_len)
-        OracleObserver.on_event(QueryEvent {
-            op: "execute_many_ext",
-            label: stmt.label.clone(),
-            duration_ns: dur,
-            rows_affected: 0u64,
-            ora_code: err.ora_code,
-        })
-        fail err
+        fail make_stmt_err("stmt_execute_many_ext", stmt.label, err_buf, err_len)
     }
-    OracleObserver.on_event(QueryEvent {
-        op: "execute_many_ext",
-        label: stmt.label.clone(),
-        duration_ns: dur,
-        rows_affected,
-        ora_code: 0i32,
-    })
 
     let row_counts: Vec<u64> = Vec.new()
     if array_dml_rowcounts && row_counts_len > 0u32 {
@@ -1892,6 +2023,37 @@ test "OracleTimestamp to_iso8601" {
         fsecond: 123456000u32, tz_hour_offset: -3i8, tz_minute_offset: 0i8,
     }
     assert ts2.to_iso8601() == "2026-12-29T08:30:15.123456-03:00"
+}
+
+test "OracleDate.is_valid follows the calendar" {
+    let cases = [
+        (2026i16, 12u8, 30u8, true),
+        (2024i16, 2u8, 29u8, true),
+        (2026i16, 2u8, 29u8, false),
+        (1900i16, 2u8, 29u8, false),
+        (2000i16, 2u8, 29u8, true),
+        (1500i16, 2u8, 29u8, true),
+        (2026i16, 4u8, 31u8, false),
+        (2026i16, 13u8, 1u8, false),
+        (2026i16, 1u8, 0u8, false),
+        (1582i16, 10u8, 4u8, true),
+        (1582i16, 10u8, 5u8, false),
+        (1582i16, 10u8, 14u8, false),
+        (1582i16, 10u8, 15u8, true),
+        (1582i16, 9u8, 10u8, true),
+        (0i16, 1u8, 1u8, false),
+        (-4i16, 2u8, 29u8, true),
+        (-5i16, 2u8, 29u8, false),
+        (-4708i16, 2u8, 29u8, true),
+        (-4712i16, 1u8, 1u8, true),
+        (-4712i16, 2u8, 28u8, true),
+        (-4712i16, 2u8, 29u8, false),
+        (-4713i16, 12u8, 31u8, false),
+        (10000i16, 1u8, 1u8, false),
+    ]
+    for (year, month, day, want) in cases {
+        assert OracleDate { year, month, day }.is_valid() == want
+    }
 }
 
 test "OracleError format and helpers" {

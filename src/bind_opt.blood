@@ -1,16 +1,50 @@
 namespace blood_odpi
 
+// A NULL must have the type its value would have: Oracle takes an untyped one for VARCHAR2, so
+// COALESCE with a column of another type fails with ORA-00932. Text needs nothing more.
+
+// dpiOracleTypeNum values.
+priv const ORACLE_TYPE_RAW: u32 = 2006u32
+priv const ORACLE_TYPE_NUMBER: u32 = 2010u32
+priv const ORACLE_TYPE_DATE: u32 = 2011u32
+priv const ORACLE_TYPE_TIMESTAMP: u32 = 2012u32
+priv const ORACLE_TYPE_TIMESTAMP_TZ: u32 = 2013u32
+priv const ORACLE_TYPE_INTERVAL_DS: u32 = 2015u32
+
+priv fn bind_null_as(stmt: Stmt, pos: u32, oracle_type: u32) needs { OracleSys } fails { OracleError } {
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let rc = OracleSys.stmt_bind_null_as(stmt.raw, pos, oracle_type, mut err_buf, mut err_len)
+    if rc != 0i32 {
+        fail make_stmt_err("stmt_bind_null", stmt.label, err_buf, err_len)
+    }
+}
+
+priv fn bind_null_as_by_name(stmt: Stmt, name: str, oracle_type: u32) needs { OracleSys } fails { OracleError } {
+    let err_buf = [0u8; 1024]
+    let err_len: u64 = 0u64
+    let name_bytes = std.bytes.of_str(name)
+    let rc = OracleSys.stmt_bind_null_as_by_name(stmt.raw, name_bytes, oracle_type, mut err_buf, mut err_len)
+    if rc != 0i32 {
+        fail make_stmt_err("stmt_bind_null_by_name", stmt.label, err_buf, err_len)
+    }
+}
+
+priv fn timestamp_type(with_tz: bool) -> u32 {
+    if with_tz { ORACLE_TYPE_TIMESTAMP_TZ } else { ORACLE_TYPE_TIMESTAMP }
+}
+
 pub fn Stmt.bind_opt_i64(stmt: Stmt, pos: u32, val: Option<i64>) needs { OracleSys } fails { OracleError } {
     match val {
         .Some(v) => stmt.bind_i64(pos, v)?,
-        .None => stmt.bind_null(pos)?,
+        .None => bind_null_as(stmt, pos, ORACLE_TYPE_NUMBER)?,
     }
 }
 
 pub fn Stmt.bind_opt_f64(stmt: Stmt, pos: u32, val: Option<f64>) needs { OracleSys } fails { OracleError } {
     match val {
         .Some(v) => stmt.bind_f64(pos, v)?,
-        .None => stmt.bind_null(pos)?,
+        .None => bind_null_as(stmt, pos, ORACLE_TYPE_NUMBER)?,
     }
 }
 
@@ -24,7 +58,7 @@ pub fn Stmt.bind_opt_str(stmt: Stmt, pos: u32, val: Option<str>) needs { OracleS
 pub fn Stmt.bind_opt_bytes(stmt: Stmt, pos: u32, val: Option<Vec<u8>>) needs { OracleSys } fails { OracleError } {
     match val {
         .Some(v) => stmt.bind_bytes(pos, v)?,
-        .None => stmt.bind_null(pos)?,
+        .None => bind_null_as(stmt, pos, ORACLE_TYPE_RAW)?,
     }
 }
 
@@ -38,28 +72,35 @@ pub fn Stmt.bind_opt_clob(stmt: Stmt, pos: u32, val: Option<str>) needs { Oracle
 pub fn Stmt.bind_opt_timestamp(stmt: Stmt, pos: u32, val: Option<OracleTimestamp>, with_tz: bool) needs { OracleSys } fails { OracleError } {
     match val {
         .Some(v) => stmt.bind_timestamp(pos, v, with_tz)?,
-        .None => stmt.bind_null(pos)?,
+        .None => bind_null_as(stmt, pos, timestamp_type(with_tz))?,
+    }
+}
+
+pub fn Stmt.bind_opt_date(stmt: Stmt, pos: u32, val: Option<OracleDate>) needs { OracleSys } fails { OracleError } {
+    match val {
+        .Some(v) => stmt.bind_date(pos, v)?,
+        .None => bind_null_as(stmt, pos, ORACLE_TYPE_DATE)?,
     }
 }
 
 pub fn Stmt.bind_opt_interval_ds(stmt: Stmt, pos: u32, val: Option<OracleIntervalDS>) needs { OracleSys } fails { OracleError } {
     match val {
         .Some(v) => stmt.bind_interval_ds(pos, v)?,
-        .None => stmt.bind_null(pos)?,
+        .None => bind_null_as(stmt, pos, ORACLE_TYPE_INTERVAL_DS)?,
     }
 }
 
 pub fn Stmt.bind_opt_i64_by_name(stmt: Stmt, name: str, val: Option<i64>) needs { OracleSys } fails { OracleError } {
     match val {
         .Some(v) => stmt.bind_i64_by_name(name, v)?,
-        .None => stmt.bind_null_by_name(name)?,
+        .None => bind_null_as_by_name(stmt, name, ORACLE_TYPE_NUMBER)?,
     }
 }
 
 pub fn Stmt.bind_opt_f64_by_name(stmt: Stmt, name: str, val: Option<f64>) needs { OracleSys } fails { OracleError } {
     match val {
         .Some(v) => stmt.bind_f64_by_name(name, v)?,
-        .None => stmt.bind_null_by_name(name)?,
+        .None => bind_null_as_by_name(stmt, name, ORACLE_TYPE_NUMBER)?,
     }
 }
 
@@ -73,7 +114,7 @@ pub fn Stmt.bind_opt_str_by_name(stmt: Stmt, name: str, val: Option<str>) needs 
 pub fn Stmt.bind_opt_bytes_by_name(stmt: Stmt, name: str, val: Option<Vec<u8>>) needs { OracleSys } fails { OracleError } {
     match val {
         .Some(v) => stmt.bind_bytes_by_name(name, v)?,
-        .None => stmt.bind_null_by_name(name)?,
+        .None => bind_null_as_by_name(stmt, name, ORACLE_TYPE_RAW)?,
     }
 }
 
@@ -87,13 +128,20 @@ pub fn Stmt.bind_opt_clob_by_name(stmt: Stmt, name: str, val: Option<str>) needs
 pub fn Stmt.bind_opt_timestamp_by_name(stmt: Stmt, name: str, val: Option<OracleTimestamp>, with_tz: bool) needs { OracleSys } fails { OracleError } {
     match val {
         .Some(v) => stmt.bind_timestamp_by_name(name, v, with_tz)?,
-        .None => stmt.bind_null_by_name(name)?,
+        .None => bind_null_as_by_name(stmt, name, timestamp_type(with_tz))?,
+    }
+}
+
+pub fn Stmt.bind_opt_date_by_name(stmt: Stmt, name: str, val: Option<OracleDate>) needs { OracleSys } fails { OracleError } {
+    match val {
+        .Some(v) => stmt.bind_date_by_name(name, v)?,
+        .None => bind_null_as_by_name(stmt, name, ORACLE_TYPE_DATE)?,
     }
 }
 
 pub fn Stmt.bind_opt_interval_ds_by_name(stmt: Stmt, name: str, val: Option<OracleIntervalDS>) needs { OracleSys } fails { OracleError } {
     match val {
         .Some(v) => stmt.bind_interval_ds_by_name(name, v)?,
-        .None => stmt.bind_null_by_name(name)?,
+        .None => bind_null_as_by_name(stmt, name, ORACLE_TYPE_INTERVAL_DS)?,
     }
 }

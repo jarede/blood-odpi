@@ -286,6 +286,51 @@ int32_t blood_ora_stmt_bind_timestamp(
     uint64_t *out_err_len
 );
 
+/* Binds an Oracle DATE at midnight. The caller validates the calendar date. */
+int32_t blood_ora_stmt_bind_date(
+    uint64_t stmt,
+    uint32_t pos,
+    int16_t year,
+    uint8_t month,
+    uint8_t day,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_bind_date_by_name(
+    uint64_t stmt,
+    const uint8_t *name,
+    size_t name_len,
+    int16_t year,
+    uint8_t month,
+    uint8_t day,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+/* Binds NULL with the given dpiOracleTypeNum. blood_ora_stmt_bind_null sends VARCHAR2,
+ * which changes how COALESCE and NVL resolve. */
+int32_t blood_ora_stmt_bind_null_as(
+    uint64_t stmt,
+    uint32_t pos,
+    uint32_t oracle_type,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+int32_t blood_ora_stmt_bind_null_as_by_name(
+    uint64_t stmt,
+    const uint8_t *name,
+    size_t name_len,
+    uint32_t oracle_type,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
 int32_t blood_ora_stmt_bind_i64_by_name(
     uint64_t stmt,
     const uint8_t *name,
@@ -480,6 +525,32 @@ int32_t blood_ora_stmt_fetch(
     uint64_t *out_err_len
 );
 
+/* Fetch counters accumulated since the last blood_ora_stmt_begin_execution:
+ * calls, rows read, and time summed over dpiStmt_fetch. *out_failed is 1 when a
+ * fetch failed, with its ORA code (0 for a client-side error) in *out_ora_code.
+ * *out_has_label is 1 when begin_execution set the label, even to an empty one;
+ * a cursor opened by PL/SQL has none. */
+void blood_ora_stmt_fetch_stats(
+    uint64_t stmt,
+    uint64_t *out_calls,
+    uint64_t *out_rows,
+    uint64_t *out_duration_ns,
+    uint64_t *out_started_unix_ns,
+    int32_t *out_failed,
+    int32_t *out_ora_code,
+    int32_t *out_has_label,
+    uint64_t *out_label_len
+);
+
+/* Clears the fetch counters and remembers the label of the execution they will
+ * belong to. The label is dropped if it cannot be allocated: telemetry must not
+ * fail a statement. */
+void blood_ora_stmt_begin_execution(uint64_t stmt, const uint8_t *label, size_t label_len);
+
+void blood_ora_stmt_execution_label(
+    uint64_t stmt, uint8_t *buf, size_t buf_len, uint64_t *out_len
+);
+
 int32_t blood_ora_stmt_col_name(
     uint64_t stmt,
     uint32_t col_pos,
@@ -534,6 +605,18 @@ int32_t blood_ora_stmt_get_timestamp(
 );
 
 int32_t blood_ora_stmt_get_i64(
+    uint64_t stmt,
+    uint32_t col_pos,
+    int32_t *out_is_null,
+    int64_t *out_val,
+    uint8_t *err_buf,
+    size_t err_buf_len,
+    uint64_t *out_err_len
+);
+
+/* Like blood_ora_stmt_get_i64, but drops any fractional part (toward zero).
+ * Exact for every NUMBER, including those ODPI-C hands out as double. Values outside the int64_t range, non-finite values and non-numeric text fail. */
+int32_t blood_ora_stmt_get_i64_trunc(
     uint64_t stmt,
     uint32_t col_pos,
     int32_t *out_is_null,
@@ -789,6 +872,9 @@ int32_t blood_ora_stmt_bind_str_collection_by_name(
 );
 
 uint64_t blood_ora_now_ns(void);
+
+/* Wall clock, nanoseconds since the Unix epoch. */
+uint64_t blood_ora_unix_now_ns(void);
 
 #ifdef __cplusplus
 }

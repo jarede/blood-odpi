@@ -1,0 +1,432 @@
+namespace blood_odpi_runner
+
+// Live checks for v0.10.0. A rollback failure needs a dead session, so only the offline suite covers it.
+
+priv const V10_TABLE: str = "test_ocb_v10"
+
+layer RecordEvents(log: view std.sync.Mutex<Vec<blood_odpi.QueryEvent>>): blood_odpi.OracleObserver {
+    pub fn on_event(ev: blood_odpi.QueryEvent) {
+        log.with { mut events => events.push(ev.clone()) }
+    }
+}
+
+priv fn drop_v10_table(conn: blood_odpi.Conn) needs { blood_odpi.OracleSys } {
+    provide { blood_odpi.OracleObserver.Noop } { drop_table_quiet(conn, V10_TABLE) }
+}
+
+/// `op:label:rows:ora_code:iterations` per event.
+priv fn summary(events: Vec<blood_odpi.QueryEvent>) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    for ev in events {
+        out.push("${ev.op}:${ev.label}:${ev.rows_affected}:${ev.ora_code}:${ev.iterations}")
+    }
+    out
+}
+
+priv fn events_scenario(ctx: blood_odpi.Context, cfg: blood_odpi.Config) needs { blood_odpi.OracleSys, blood_odpi.OracleObserver } fails { blood_odpi.OracleError } {
+    // An account that does not exist: a wrong password would count towards locking a real one.
+    let stranger = blood_odpi.Config {
+        user: "test_ocb_no_such_user",
+        password: "not-a-real-password",
+        connect_string: cfg.connect_string.clone(),
+        client_lib_dir: "",
+    }
+    assert (try ctx.connect(stranger)) is .Err(_)
+
+    let conn = ctx.connect(cfg)?
+    defer conn.close()
+    conn.set_call_timeout(15000u32)?
+    drop_v10_table(conn)
+    let _ = conn.exec_dml_labeled(
+        "CREATE TABLE $V10_TABLE (id NUMBER, d DATE, CONSTRAINT test_ocb_v10_uq UNIQUE (id) DEFERRABLE INITIALLY DEFERRED)",
+        "v10.create",
+    )?
+    defer drop_v10_table(conn)
+
+    let ids: Vec<i64> = Vec.new()
+    for i in 1i64..26i64 {
+        ids.push(i)
+    }
+    {
+        let ins = conn.prepare_labeled("INSERT INTO $V10_TABLE (id) VALUES (:1)", "v10.load")?
+        defer ins.close()
+        ins.bind_i64_array(1u32, ids)?
+        assert ins.execute_many(25u32)? == 25u64
+    }
+    conn.commit()?
+
+    // The duplicate key is only checked at commit, which then fails and rolls back.
+    let _ = conn.exec_dml_labeled("INSERT INTO $V10_TABLE (id) VALUES (1)", "v10.dup")?
+    assert (try conn.commit()) is .Err(_)
+
+    let _ = conn.exec_dml_labeled("DELETE FROM $V10_TABLE", "v10.purge")?
+    assert conn.rollback_quiet().is_none()
+    {
+        let tx = conn.begin_tx()
+        defer tx.rollback_if_uncommitted()
+        let _ = conn.exec_dml_labeled("DELETE FROM $V10_TABLE WHERE id > 20", "v10.trim")?
+    }
+
+    {
+        let s = conn.prepare("SELECT id FROM $V10_TABLE ORDER BY id")?
+        defer s.close()
+        s.set_fetch_array_size(10u32)?
+        let _ = s.execute_observed("v10.all")?
+        while s.fetch()? {}
+        let res = s.with_label("v10.chunks").execute()?
+        while s.fetch_chunk(10u64, res.num_cols)?.len() > 0u64 {}
+        let _ = s.with_label("v10.first").execute()?
+        assert s.fetch()?
+        let _ = s.with_label("").execute()?
+        assert s.fetch()?
+    }
+    {
+        // Divides by zero at row 2000, long after execute returned.
+        let s = conn.prepare_labeled("SELECT 1 / (2000 - LEVEL) FROM DUAL CONNECT BY LEVEL <= 3000", "v10.broken")?
+        defer s.close()
+        s.set_fetch_array_size(100u32)?
+        let _ = s.execute()?
+        let broke = false
+        while !broke {
+            match try s.fetch() {
+                .Ok(more) => assert more,
+                .Err(err) => {
+                    assert err.ora_code == 1476i32
+                    broke = true
+                },
+            }
+        }
+    }
+}
+
+priv fn check_events(ctx: blood_odpi.Context, cfg: blood_odpi.Config) needs { blood_odpi.OracleSys, std.sys.Stdio } fails { blood_odpi.OracleError } {
+    let log = std.sync.Mutex.new(Vec.new<blood_odpi.QueryEvent>())
+    let outcome = provide { RecordEvents(log) } { try events_scenario(ctx, cfg) }
+    let events = std.sync.Mutex.into_inner(move log)
+    outcome?
+
+    let got = summary(events)
+    let want = [
+        "connect::0:1017:0",
+        "connect::0:0:0",
+        "execute:v10.create:0:0:0",
+        "execute_many:v10.load:25:0:25",
+        "commit::0:0:0",
+        "execute:v10.dup:1:0:0",
+        "commit::0:2091:0",
+        "execute:v10.purge:25:0:0",
+        "rollback::0:0:0",
+        "execute:v10.trim:5:0:0",
+        "rollback::0:0:0",
+        "execute:v10.all:0:0:0",
+        "fetch:v10.all:25:0:0",
+        "execute:v10.chunks:0:0:0",
+        "fetch:v10.chunks:25:0:0",
+        "execute:v10.first:0:0:0",
+        "fetch:v10.first:1:0:0",
+        "execute::0:0:0",
+        "fetch::1:0:0",
+        "execute:v10.broken:0:0:0",
+    ]
+    assert got.len() == want.len() + 1u64
+    for i in 0u64..want.len() {
+        assert got[i] == want[i]
+    }
+    let last = events[want.len()]
+    assert last.op == "fetch" && last.label == "v10.broken" && last.failed && last.ora_code == 1476i32
+    assert last.rows_affected > 0u64 && last.rows_affected < 2000u64
+
+    // `op` and `label` are the only text in an event and both are pinned above, so nothing from the
+    // connection config can leak. The offline suite also searches for its own fake secrets.
+    for ev in events {
+        assert ev.failed == (ev.ora_code != 0i32)
+        assert ev.started_unix_ns > 1577836800000000000u64
+        // A buffered fetch may finish within one clock tick; anything else is a round trip.
+        assert ev.op == "fetch" || ev.duration_ns > 0u64
+    }
+    log_live("[live] connect/commit/rollback/fetch events, iterations, start time, rollback_quiet: ok")
+}
+
+priv fn trunc_of(conn: blood_odpi.Conn, expr: str) -> Option<i64> needs { blood_odpi.OracleSys, blood_odpi.OracleObserver } fails { blood_odpi.OracleError } {
+    let s = conn.prepare("SELECT $expr FROM DUAL")?
+    defer s.close()
+    let _ = s.execute()?
+    assert s.fetch()?
+    s.get_i64_trunc(1u32)?
+}
+
+priv fn check_i64_trunc(conn: blood_odpi.Conn) needs { blood_odpi.OracleSys, blood_odpi.OracleObserver, std.sys.Stdio } fails { blood_odpi.OracleError } {
+    // With a comma as decimal separator, text conversions would yield "2,7".
+    conn.init_session(["ALTER SESSION SET NLS_NUMERIC_CHARACTERS = ',.'"])?
+    for (expr, want) in [
+        ("2.7", 2i64),
+        ("-2.7", -2i64),
+        ("0", 0i64),
+        ("-0.01", 0i64),
+        ("4.9999999999999999999", 4i64),
+        ("-4.9999999999999999999", -4i64),
+        ("1234567.9999999999", 1234567i64),
+        ("9007199254740993", 9007199254740993i64),
+        ("9007199254740993.5", 9007199254740993i64),
+        ("9223372036854775807.9", std.i64.MAX),
+        ("-9223372036854775808.9", std.i64.MIN),
+        ("CAST(42 AS NUMBER(5))", 42i64),
+        ("CAST(9223372036854775807 AS NUMBER(38))", std.i64.MAX),
+        ("TO_BINARY_FLOAT(1.5)", 1i64),
+        ("TO_BINARY_DOUBLE(-2.5)", -2i64),
+        ("'12.9'", 12i64),
+    ] {
+        assert trunc_of(conn, expr)? == .Some(want)
+    }
+    assert trunc_of(conn, "CAST(NULL AS NUMBER)")? is .None
+    for expr in ["1e30", "9223372036854775808", "-9223372036854775809", "'abc'", "TO_BINARY_DOUBLE('NaN')"] {
+        assert (try trunc_of(conn, expr)) is .Err(_)
+    }
+
+    // Several rows per fetch buffer, and several buffers.
+    let rows = conn.prepare("SELECT LEVEL + 0.9999999999999999999 FROM DUAL CONNECT BY LEVEL <= 25")?
+    defer rows.close()
+    rows.set_fetch_array_size(10u32)?
+    let _ = rows.execute()?
+    let seen = 0i64
+    while rows.fetch()? {
+        seen = seen + 1i64
+        assert rows.get_i64_trunc(1u32)? == .Some(seen)
+    }
+    assert seen == 25i64
+
+    let strict = conn.prepare("SELECT 2.7 FROM DUAL")?
+    defer strict.close()
+    let _ = strict.execute()?
+    assert strict.fetch()?
+    assert (try strict.get_i64(1u32)) is .Err(_)
+    conn.init_session(["ALTER SESSION SET NLS_NUMERIC_CHARACTERS = '.,'"])?
+    log_live("[live] get_i64_trunc exact for any NUMBER and NLS (get_i64 still strict): ok")
+}
+
+priv fn null_bind_result(conn: blood_odpi.Conn, sql: str, way: str) -> Option<str> needs { blood_odpi.OracleSys, blood_odpi.OracleObserver } fails { blood_odpi.OracleError } {
+    let s = conn.prepare(sql)?
+    defer s.close()
+    match way {
+        "date" => s.bind_opt_date(1u32, .None)?,
+        "date_name" => s.bind_opt_date_by_name(":b", .None)?,
+        "ts" => s.bind_opt_timestamp(1u32, .None, false)?,
+        "ts_name" => s.bind_opt_timestamp_by_name(":b", .None, false)?,
+        "tstz" => s.bind_opt_timestamp(1u32, .None, true)?,
+        "tstz_name" => s.bind_opt_timestamp_by_name(":b", .None, true)?,
+        "i64" => s.bind_opt_i64(1u32, .None)?,
+        "i64_name" => s.bind_opt_i64_by_name(":b", .None)?,
+        "f64" => s.bind_opt_f64(1u32, .None)?,
+        "f64_name" => s.bind_opt_f64_by_name(":b", .None)?,
+        "bytes" => s.bind_opt_bytes(1u32, .None)?,
+        "bytes_name" => s.bind_opt_bytes_by_name(":b", .None)?,
+        "interval" => s.bind_opt_interval_ds(1u32, .None)?,
+        "interval_name" => s.bind_opt_interval_ds_by_name(":b", .None)?,
+        "str" => s.bind_opt_str(1u32, .None)?,
+        "str_name" => s.bind_opt_str_by_name(":b", .None)?,
+        "clob" => s.bind_opt_clob(1u32, .None)?,
+        "clob_name" => s.bind_opt_clob_by_name(":b", .None)?,
+        _ => assert false,
+    }
+    let _ = s.execute()?
+    assert s.fetch()?
+    s.get_str(1u32)?
+}
+
+priv fn check_typed_null(conn: blood_odpi.Conn) needs { blood_odpi.OracleSys, blood_odpi.OracleObserver, std.sys.Stdio } fails { blood_odpi.OracleError } {
+    // As VARCHAR2, the NULL made COALESCE fail with ORA-00932 for every type but text.
+    for (kind, fallback, want) in [
+        ("date", "DATE '2026-12-30'", "2026-12-30"),
+        ("ts", "DATE '2026-12-30'", "2026-12-30"),
+        ("tstz", "DATE '2026-12-30'", "2026-12-30"),
+        ("i64", "42", "42"),
+        ("f64", "1.5", "1.5"),
+        ("bytes", "HEXTORAW('AB01')", "AB01"),
+        ("interval", "INTERVAL '2' DAY", "2"),
+        ("str", "'text'", "text"),
+        ("clob", "'text'", "text"),
+    ] {
+        for way in [kind.clone(), "${kind}_name"] {
+            let value = "COALESCE(:b, $fallback)"
+            let text = match kind {
+                "date" | "ts" | "tstz" => "TO_CHAR($value, 'YYYY-MM-DD')",
+                "bytes" => "RAWTOHEX($value)",
+                "interval" => "TO_CHAR(EXTRACT(DAY FROM $value))",
+                _ => "TO_CHAR($value)",
+            }
+            assert null_bind_result(conn, "SELECT $text FROM DUAL", way)? == .Some(want.clone())
+            assert null_bind_result(conn, "SELECT CASE WHEN :b IS NULL THEN 'null' END FROM DUAL", way)? == .Some("null")
+        }
+    }
+    for way in ["date", "date_name", "ts", "ts_name", "tstz", "tstz_name"] {
+        // As VARCHAR2, NVL compared the dates as text and lost the time of day.
+        assert null_bind_result(
+            conn,
+            "SELECT TO_CHAR(COUNT(*)) FROM (SELECT DATE '2026-12-30' + 0.5 AS d FROM DUAL) WHERE d = NVL(:b, d)",
+            way,
+        )? == .Some("1")
+        assert null_bind_result(conn, "SELECT TO_CHAR(:b, 'YYYY') FROM DUAL", way)? is .None
+    }
+    check_null_columns(conn)?
+    log_live("[live] typed NULL in every bind_opt_*, by position and by name: ok")
+}
+
+/// Typed NULLs reach columns of their own type, alternating with values on one statement.
+priv fn check_null_columns(conn: blood_odpi.Conn) needs { blood_odpi.OracleSys, blood_odpi.OracleObserver } fails { blood_odpi.OracleError } {
+    drop_v10_table(conn)
+    let _ = conn.exec_dml("CREATE TABLE $V10_TABLE (i NUMBER, f NUMBER, r RAW(8), b BLOB, d INTERVAL DAY TO SECOND)")?
+    defer drop_v10_table(conn)
+    let day = blood_odpi.OracleIntervalDS { days: 1i32, hours: 0i32, minutes: 0i32, seconds: 0i32, fseconds: 0i32 }
+    let ins = conn.prepare("INSERT INTO $V10_TABLE (i, f, r, b, d) VALUES (:i, :f, :r, :b, :d)")?
+    defer ins.close()
+    for filled in [false, true, false] {
+        let raw: Option<Vec<u8>> = if filled { .Some([1u8, 2u8]) } else { .None }
+        ins.bind_opt_i64_by_name("i", if filled { .Some(7i64) } else { .None })?
+        ins.bind_opt_f64_by_name("f", if filled { .Some(1.5) } else { .None })?
+        ins.bind_opt_bytes_by_name("r", raw.clone())?
+        ins.bind_opt_bytes_by_name("b", raw)?
+        ins.bind_opt_interval_ds_by_name("d", if filled { .Some(day.clone()) } else { .None })?
+        assert ins.execute()?.rows_affected == 1u64
+    }
+    let q = conn.prepare("SELECT COUNT(*) || ':' || COUNT(i) || ':' || SUM(f) || ':' || COUNT(r) || ':' || COUNT(d) || ':' || SUM(DBMS_LOB.GETLENGTH(b)) FROM $V10_TABLE")?
+    defer q.close()
+    let _ = q.execute()?
+    assert q.fetch()?
+    assert q.get_str(1u32)? == .Some("3:1:1.5:1:1:2")
+}
+
+priv fn check_date_bind(conn: blood_odpi.Conn) needs { blood_odpi.OracleSys, blood_odpi.OracleObserver, std.sys.Stdio } fails { blood_odpi.OracleError } {
+    drop_v10_table(conn)
+    let _ = conn.exec_dml("CREATE TABLE $V10_TABLE (id NUMBER, d DATE)")?
+    defer drop_v10_table(conn)
+
+    let day = blood_odpi.OracleDate { year: 2026i16, month: 12u8, day: 30u8 }
+    {
+        let ins = conn.prepare("INSERT INTO $V10_TABLE (id, d) VALUES (:1, :2)")?
+        defer ins.close()
+        ins.bind_i64(1u32, 1i64)?
+        ins.bind_date(2u32, day)?
+        let _ = ins.execute()?
+        ins.bind_i64(1u32, 2i64)?
+        ins.bind_opt_date(2u32, .None)?
+        let _ = ins.execute()?
+    }
+    let q = conn.prepare(
+        "SELECT TO_CHAR(d, 'YYYY-MM-DD HH24:MI:SS'), d, DUMP(:d), (SELECT COUNT(*) FROM $V10_TABLE WHERE d IS NULL) FROM $V10_TABLE WHERE d = :d",
+    )?
+    defer q.close()
+    q.bind_date_by_name(":d", day)?
+    let _ = q.execute()?
+    assert q.fetch()?
+    assert q.get_str(1u32)? == .Some("2026-12-30 00:00:00")
+    assert q.get_timestamp(2u32)? == .Some(blood_odpi.OracleTimestamp {
+        year: 2026i16,
+        month: 12u8,
+        day: 30u8,
+        hour: 0u8,
+        minute: 0u8,
+        second: 0u8,
+        fsecond: 0u32,
+        tz_hour_offset: 0i8,
+        tz_minute_offset: 0i8,
+    })
+    // Type 12 is DATE; a TIMESTAMP bind would show 180.
+    assert (q.get_str(3u32)? ?? "").starts_with("Typ=12 ")
+    assert q.get_i64(4u32)? == .Some(1i64)
+    assert !q.fetch()?
+    conn.rollback()?
+    check_date_limits(conn)?
+    log_live("[live] bind_date round-trip as DATE, bind_opt_date NULL, calendar limits: ok")
+}
+
+priv fn stored_date(conn: blood_odpi.Conn, d: blood_odpi.OracleDate) -> str needs { blood_odpi.OracleSys, blood_odpi.OracleObserver } fails { blood_odpi.OracleError } {
+    let s = conn.prepare("SELECT TO_CHAR(:1, 'SYYYY-MM-DD') FROM DUAL")?
+    defer s.close()
+    s.bind_date(1u32, d)?
+    let _ = s.execute()?
+    assert s.fetch()?
+    s.get_str(1u32)? ?? ""
+}
+
+priv fn check_date_limits(conn: blood_odpi.Conn) needs { blood_odpi.OracleSys, blood_odpi.OracleObserver } fails { blood_odpi.OracleError } {
+    for (year, month, day, want) in [
+        (-4712i16, 1u8, 1u8, "-4712-01-01"),
+        (-4708i16, 2u8, 29u8, "-4708-02-29"),
+        (-4i16, 2u8, 29u8, "-0004-02-29"),
+        (1500i16, 2u8, 29u8, " 1500-02-29"),
+        (1582i16, 10u8, 4u8, " 1582-10-04"),
+        (1582i16, 10u8, 15u8, " 1582-10-15"),
+        (9999i16, 12u8, 31u8, " 9999-12-31"),
+    ] {
+        assert stored_date(conn, blood_odpi.OracleDate { year, month, day })? == want
+    }
+    for (year, month, day) in [(1582i16, 10u8, 5u8), (1582i16, 10u8, 14u8), (-4712i16, 2u8, 29u8)] {
+        assert (try stored_date(conn, blood_odpi.OracleDate { year, month, day })) is .Err(_)
+    }
+}
+
+priv fn check_opt_by_name(conn: blood_odpi.Conn) needs { blood_odpi.OracleSys, blood_odpi.OracleObserver, std.sys.Stdio } fails { blood_odpi.OracleError } {
+    let s = conn.prepare(
+        "SELECT 7 AS n, 'x' AS t, 1.5 AS f, HEXTORAW('AB') AS b, DATE '2026-12-30' AS d, INTERVAL '1' DAY AS i, CAST(NULL AS NUMBER) AS nul FROM DUAL",
+    )?
+    defer s.close()
+    let cols = s.col_map(s.execute()?.num_cols)?
+    assert s.fetch()?
+    assert s.get_opt_i64_by_name(cols, "n")? == .Some(7i64)
+    assert s.get_opt_str_by_name(cols, "t")? == .Some("x")
+    assert s.get_opt_f64_by_name(cols, "f")? == .Some(1.5)
+    assert s.get_opt_bytes_by_name(cols, "b")? == .Some([171u8])
+    assert (s.get_opt_timestamp_by_name(cols, "d")?) is .Some(_)
+    assert (s.get_opt_interval_ds_by_name(cols, "i")?) is .Some(_)
+    assert s.get_opt_i64_by_name(cols, "nul")? is .None
+    assert s.get_opt_i64_by_name(cols, "absent")? is .None
+    assert s.get_opt_str_by_name(cols, "absent")? is .None
+    assert s.get_opt_f64_by_name(cols, "absent")? is .None
+    assert s.get_opt_bytes_by_name(cols, "absent")? is .None
+    assert s.get_opt_timestamp_by_name(cols, "absent")? is .None
+    assert s.get_opt_interval_ds_by_name(cols, "absent")? is .None
+    assert (try s.get_i64_by_name(cols, "absent")) is .Err(_)
+    log_live("[live] get_opt_*_by_name (present, NULL, absent): ok")
+}
+
+priv fn check_labeled_session(conn: blood_odpi.Conn) needs { blood_odpi.OracleSys, blood_odpi.OracleObserver, std.sys.Stdio } fails { blood_odpi.OracleError } {
+    conn.init_session_labeled(["ALTER SESSION SET NLS_DATE_FORMAT = 'YYYY/MM/DD'"], "v10.session")?
+    let s = conn.prepare("SELECT TO_CHAR(DATE '2026-12-30') FROM DUAL")?
+    defer s.close()
+    let _ = s.execute()?
+    assert s.fetch()?
+    assert s.get_str(1u32)? == .Some("2026/12/30")
+    match try conn.init_session_labeled(["ALTER SESSION SET test_ocb_no_such_parameter = 1"], "v10.session") {
+        .Ok(_) => assert false,
+        .Err(err) => assert err.label == "v10.session" && err.ora_code == 2248i32,
+    }
+    match try conn.exec_dml_labeled("DELETE FROM test_ocb_does_not_exist_99999", "v10.missing") {
+        .Ok(_) => assert false,
+        .Err(err) => assert err.label == "v10.missing" && err.is_table_or_view_not_found(),
+    }
+    log_live("[live] init_session_labeled + exec_dml_labeled: ok")
+}
+
+priv fn check_no_leftovers(conn: blood_odpi.Conn) needs { blood_odpi.OracleSys, blood_odpi.OracleObserver, std.sys.Stdio } fails { blood_odpi.OracleError } {
+    let s = conn.prepare("SELECT COUNT(*) FROM user_tables WHERE table_name LIKE 'TEST^_OCB^_%' ESCAPE '^'")?
+    defer s.close()
+    let _ = s.execute()?
+    assert s.fetch()?
+    assert s.get_i64(1u32)? == .Some(0i64)
+    log_live("[live] no test_ocb_* table left behind: ok")
+}
+
+pub fn run_live_v010(ctx: blood_odpi.Context, cfg: blood_odpi.Config) needs { blood_odpi.OracleSys, blood_odpi.OracleObserver, std.sys.Stdio } fails { blood_odpi.OracleError } {
+    log_live("[live] starting phase 9 tests (v0.10.0)")
+    check_events(ctx, cfg)?
+    let conn = ctx.connect(cfg)?
+    defer conn.close()
+    conn.set_call_timeout(15000u32)?
+    check_i64_trunc(conn)?
+    check_date_bind(conn)?
+    check_typed_null(conn)?
+    check_opt_by_name(conn)?
+    check_labeled_session(conn)?
+    check_no_leftovers(conn)?
+    log_live("[live] phase 9 PASSED")
+}
