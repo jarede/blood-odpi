@@ -10,7 +10,7 @@ layer RecordEvents(log: view std.sync.Mutex<Vec<blood_odpi.QueryEvent>>): blood_
     }
 }
 
-priv fn drop_v10_table(conn: blood_odpi.Conn) needs { blood_odpi.OracleSys, blood_odpi.OracleObserver } {
+priv fn drop_v10_table(conn: blood_odpi.Conn) needs { blood_odpi.OracleSys } {
     provide { blood_odpi.OracleObserver.Noop } { drop_table_quiet(conn, V10_TABLE) }
 }
 
