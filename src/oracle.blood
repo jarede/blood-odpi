@@ -1612,6 +1612,8 @@ pub fn Stmt.execute_many(stmt: Stmt, num_iters: u32) -> u64 needs { OracleSys, O
     rows_affected
 }
 
+/// With `batch_errors`, rejected rows do not fail the call: they are listed in `BatchResult.errors`,
+/// and the event has `failed` false and `rows_affected` counting only the accepted rows.
 pub fn Stmt.execute_many_ext(
     stmt: Stmt,
     num_iters: u32,
@@ -1619,6 +1621,27 @@ pub fn Stmt.execute_many_ext(
     batch_errors: bool,
     array_dml_rowcounts: bool,
 ) -> BatchResult needs { OracleSys, OracleObserver } fails { OracleError } {
+    begin_execution(stmt)
+    let span = start_span()
+    match try run_batch(stmt, num_iters, autocommit, batch_errors, array_dml_rowcounts) {
+        .Ok(res) => {
+            emit_op("execute_many_ext", stmt.label, span, res.rows_affected, num_iters, .None)
+            res
+        },
+        .Err(err) => {
+            emit_op("execute_many_ext", stmt.label, span, 0u64, num_iters, .Some(err.ora_code))
+            fail err
+        },
+    }
+}
+
+priv fn run_batch(
+    stmt: Stmt,
+    num_iters: u32,
+    autocommit: bool,
+    batch_errors: bool,
+    array_dml_rowcounts: bool,
+) -> BatchResult needs { OracleSys } fails { OracleError } {
     let flags: u32 = 0u32
     if autocommit {
         flags = flags + MODE_EXEC_COMMIT_ON_SUCCESS
@@ -1629,8 +1652,6 @@ pub fn Stmt.execute_many_ext(
     if array_dml_rowcounts {
         flags = flags + MODE_EXEC_ARRAY_DML_ROWCOUNTS
     }
-    begin_execution(stmt)
-    let span = start_span()
     let rows_affected: u64 = 0u64
     let row_counts_len: u32 = 0u32
     let err_count: u32 = 0u32
@@ -1642,11 +1663,8 @@ pub fn Stmt.execute_many_ext(
         mut err_buf, mut err_len,
     )
     if rc != 0i32 {
-        let err = make_stmt_err("stmt_execute_many_ext", stmt.label, err_buf, err_len)
-        emit_op("execute_many_ext", stmt.label, span, 0u64, num_iters, .Some(err.ora_code))
-        fail err
+        fail make_stmt_err("stmt_execute_many_ext", stmt.label, err_buf, err_len)
     }
-    emit_op("execute_many_ext", stmt.label, span, rows_affected, num_iters, .None)
 
     let row_counts: Vec<u64> = Vec.new()
     if array_dml_rowcounts && row_counts_len > 0u32 {
