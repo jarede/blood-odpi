@@ -1,0 +1,2 @@
+vendor/odpi/** linguist-vendored
+*.blood linguist-detectable=true
