@@ -82,6 +82,51 @@ pub fn Stmt.get_interval_ds_by_name(stmt: Stmt, cols: ColMap, name: str) -> Opti
     stmt.get_interval_ds(pos)?
 }
 
+// `get_opt_*_by_name` return `.None` both for NULL and for a column the query does not select,
+// so one row mapper can serve queries with different column lists.
+
+pub fn Stmt.get_opt_str_by_name(stmt: Stmt, cols: ColMap, name: str) -> Option<str> needs { OracleSys } fails { OracleError } {
+    match cols.try_index(name) {
+        .Some(pos) => stmt.get_str(pos)?,
+        .None => .None,
+    }
+}
+
+pub fn Stmt.get_opt_i64_by_name(stmt: Stmt, cols: ColMap, name: str) -> Option<i64> needs { OracleSys } fails { OracleError } {
+    match cols.try_index(name) {
+        .Some(pos) => stmt.get_i64(pos)?,
+        .None => .None,
+    }
+}
+
+pub fn Stmt.get_opt_f64_by_name(stmt: Stmt, cols: ColMap, name: str) -> Option<f64> needs { OracleSys } fails { OracleError } {
+    match cols.try_index(name) {
+        .Some(pos) => stmt.get_f64(pos)?,
+        .None => .None,
+    }
+}
+
+pub fn Stmt.get_opt_bytes_by_name(stmt: Stmt, cols: ColMap, name: str) -> Option<Vec<u8>> needs { OracleSys } fails { OracleError } {
+    match cols.try_index(name) {
+        .Some(pos) => stmt.get_bytes(pos)?,
+        .None => .None,
+    }
+}
+
+pub fn Stmt.get_opt_timestamp_by_name(stmt: Stmt, cols: ColMap, name: str) -> Option<OracleTimestamp> needs { OracleSys } fails { OracleError } {
+    match cols.try_index(name) {
+        .Some(pos) => stmt.get_timestamp(pos)?,
+        .None => .None,
+    }
+}
+
+pub fn Stmt.get_opt_interval_ds_by_name(stmt: Stmt, cols: ColMap, name: str) -> Option<OracleIntervalDS> needs { OracleSys } fails { OracleError } {
+    match cols.try_index(name) {
+        .Some(pos) => stmt.get_interval_ds(pos)?,
+        .None => .None,
+    }
+}
+
 test "ColMap len and exact 1-based lookup" {
     let names: Vec<str> = ["ID", "NAME", "CREATED_AT"]
     let cm = ColMap.from_names(names)

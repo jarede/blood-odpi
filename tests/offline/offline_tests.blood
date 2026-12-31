@@ -304,3 +304,46 @@ test "bind_date binds a DATE at midnight without a zone" {
         }
     }
 }
+
+priv fn opt_by_name_scenario() needs { OracleSys, OracleObserver } fails { OracleError } {
+    let ctx = Context.create("")?
+    defer ctx.close()
+    let conn = offline_connect(ctx, "app")?
+    defer conn.close()
+    {
+        let s = conn.prepare("INT 42")?
+        defer s.close()
+        let cols = s.col_map(s.execute()?.num_cols)?
+        assert s.fetch()?
+        assert s.get_opt_i64_by_name(cols, "c1")? == .Some(42i64)
+        assert s.get_opt_str_by_name(cols, "C1")? == .Some("42")
+        assert s.get_opt_f64_by_name(cols, "C1")? == .Some(42.0)
+        assert s.get_opt_i64_by_name(cols, "absent")? is .None
+        assert s.get_opt_str_by_name(cols, "absent")? is .None
+        assert s.get_opt_f64_by_name(cols, "absent")? is .None
+        assert s.get_opt_bytes_by_name(cols, "absent")? is .None
+        assert s.get_opt_timestamp_by_name(cols, "absent")? is .None
+        assert s.get_opt_interval_ds_by_name(cols, "absent")? is .None
+        assert (try s.get_i64_by_name(cols, "absent")) is .Err(_)
+    }
+    {
+        let s = conn.prepare("NIL")?
+        defer s.close()
+        let cols = s.col_map(s.execute()?.num_cols)?
+        assert s.fetch()?
+        assert s.get_opt_i64_by_name(cols, "C1")? is .None
+        assert s.get_opt_str_by_name(cols, "C1")? is .None
+    }
+    {
+        // A present column of the wrong type is still an error.
+        let s = conn.prepare("TXT abc")?
+        defer s.close()
+        let cols = s.col_map(s.execute()?.num_cols)?
+        assert s.fetch()?
+        assert (try s.get_opt_i64_by_name(cols, "C1")) is .Err(_)
+    }
+}
+
+test "get_opt_*_by_name returns None for absent columns and NULL" {
+    provide { OracleSys, OracleObserver.Noop } { opt_by_name_scenario()? }
+}
