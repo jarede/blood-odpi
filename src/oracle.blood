@@ -1118,7 +1118,55 @@ pub fn Stmt.describe(stmt: Stmt) -> u32 needs { OracleSys } fails { OracleError 
     num_cols
 }
 
+/// Reports the rows read since the last execution as one `fetch` event, if any fetch was attempted.
+priv fn flush_fetch_event(stmt: Stmt) needs { OracleSys, OracleObserver } {
+    let calls: u64 = 0u64
+    let rows: u64 = 0u64
+    let duration_ns: u64 = 0u64
+    let started_unix_ns: u64 = 0u64
+    let failed: i32 = 0i32
+    let ora_code: i32 = 0i32
+    let label_len: u64 = 0u64
+    OracleSys.stmt_fetch_stats(
+        stmt.raw,
+        mut calls,
+        mut rows,
+        mut duration_ns,
+        mut started_unix_ns,
+        mut failed,
+        mut ora_code,
+        mut label_len,
+    )
+    if calls == 0u64 {
+        return
+    }
+    // `with_label` copies the handle, so the closed `Stmt` may not hold the label it ran with.
+    let label = stmt.label.clone()
+    if label_len > 0u64 {
+        let buf = Vec.filled(label_len, 0u8)
+        let written: u64 = 0u64
+        OracleSys.stmt_execution_label(stmt.raw, mut buf, mut written)
+        label = decode_utf8_prefix(buf, written)
+    }
+    OracleObserver.on_event(QueryEvent {
+        op: "fetch",
+        label,
+        duration_ns,
+        rows_affected: rows,
+        ora_code,
+        failed: failed != 0i32,
+        started_unix_ns,
+    })
+}
+
+priv fn begin_execution(stmt: Stmt) needs { OracleSys, OracleObserver } {
+    flush_fetch_event(stmt)
+    let label_bytes = std.bytes.of_str(stmt.label)
+    OracleSys.stmt_begin_execution(stmt.raw, label_bytes)
+}
+
 pub fn Stmt.execute(stmt: Stmt) -> ExecResult needs { OracleSys, OracleObserver } fails { OracleError } {
+    begin_execution(stmt)
     let span = start_span()
     let num_cols: u32 = 0u32
     let rows_affected: u64 = 0u64
@@ -1141,6 +1189,7 @@ pub fn Stmt.execute(stmt: Stmt) -> ExecResult needs { OracleSys, OracleObserver 
 }
 
 pub fn Stmt.execute_autocommit(stmt: Stmt) -> ExecResult needs { OracleSys, OracleObserver } fails { OracleError } {
+    begin_execution(stmt)
     let span = start_span()
     let num_cols: u32 = 0u32
     let rows_affected: u64 = 0u64
@@ -1366,7 +1415,8 @@ pub fn Stmt.get_f64(stmt: Stmt, col_pos: u32) -> Option<f64> needs { OracleSys }
     .Some(val)
 }
 
-pub fn Stmt.close(stmt: Stmt) needs { OracleSys } {
+pub fn Stmt.close(stmt: Stmt) needs { OracleSys, OracleObserver } {
+    flush_fetch_event(stmt)
     OracleSys.stmt_close(stmt.raw)
 }
 
@@ -1444,6 +1494,7 @@ pub fn Stmt.bind_str_array(stmt: Stmt, pos: u32, vals: Vec<str>) needs { OracleS
 }
 
 pub fn Stmt.execute_many(stmt: Stmt, num_iters: u32) -> u64 needs { OracleSys, OracleObserver } fails { OracleError } {
+    begin_execution(stmt)
     let span = start_span()
     let rows_affected: u64 = 0u64
     let err_buf = [0u8; 1024]
@@ -1481,6 +1532,7 @@ pub fn Stmt.execute_many_ext(
     if array_dml_rowcounts {
         flags = flags + MODE_EXEC_ARRAY_DML_ROWCOUNTS
     }
+    begin_execution(stmt)
     let span = start_span()
     let rows_affected: u64 = 0u64
     let row_counts_len: u32 = 0u32

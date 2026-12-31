@@ -157,3 +157,63 @@ test "rollback_quiet returns the failure and still emits the event" {
     assert !events[1].failed
     assert events[3].failed
 }
+
+priv fn fetch_scenario() needs { OracleSys, OracleObserver } fails { OracleError } {
+    let ctx = Context.create("")?
+    defer ctx.close()
+    let conn = offline_connect(ctx, "app")?
+    defer conn.close()
+    {
+        let s = conn.prepare_labeled("ROWS 3", "orders.list")?
+        defer s.close()
+        let _ = s.execute()?
+        while s.fetch()? {}
+        // Running it again closes the first cursor's event; this one stops after a row.
+        let _ = s.execute()?
+        assert s.fetch()?
+    }
+    {
+        let s = conn.prepare("ROWS 25")?
+        defer s.close()
+        let _ = s.execute_observed("orders.chunks")?
+        while s.fetch_chunk(10u64, 1u32)?.len() > 0u64 {}
+    }
+    {
+        let s = conn.prepare("ROWS 2 1555")?
+        defer s.close()
+        let _ = s.execute()?
+        assert s.fetch()?
+        assert s.fetch()?
+        assert (try s.fetch()) is .Err(_)
+    }
+    {
+        let s = conn.prepare("ROWS 0")?
+        defer s.close()
+        let _ = s.execute()?
+        assert !s.fetch()?
+    }
+    {
+        let s = conn.prepare("ROWS 5")?
+        defer s.close()
+        let _ = s.execute()?
+    }
+}
+
+test "each cursor emits one fetch event with rows, label and outcome" {
+    let log = std.sync.Mutex.new(Vec.new<QueryEvent>())
+    let outcome = provide { OracleSys, OracleObserver.Record(log) } { try fetch_scenario() }
+    let events = std.sync.Mutex.into_inner(move log)
+    outcome?
+    let seen: Vec<str> = Vec.new()
+    for ev in events {
+        if ev.op == "fetch" {
+            assert ev.started_unix_ns > 0u64
+            seen.push("${ev.label}:${ev.rows_affected}:${ev.ora_code}:${ev.failed}")
+        }
+    }
+    assert std.text.join(seen, " ") == "orders.list:3:0:false orders.list:1:0:false orders.chunks:25:0:false :2:1555:true :0:0:false"
+    assert events[1].op == "execute"
+    assert events[2].op == "fetch"
+    // Four fetch calls of at least 0.2 ms each.
+    assert events[2].duration_ns >= 800000u64
+}

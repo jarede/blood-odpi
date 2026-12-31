@@ -446,6 +446,28 @@ pub shareable extern service OracleSys {
     ) -> i32 = "blood_ora_stmt_fetch";
 
     @target(os: "linux", os: "macos")
+    pub fn stmt_fetch_stats(
+        stmt: u64,
+        mut out_calls: u64,
+        mut out_rows: u64,
+        mut out_duration_ns: u64,
+        mut out_started_unix_ns: u64,
+        mut out_failed: i32,
+        mut out_ora_code: i32,
+        mut out_label_len: u64,
+    ) = "blood_ora_stmt_fetch_stats";
+
+    @target(os: "linux", os: "macos")
+    pub fn stmt_begin_execution(stmt: u64, label: [u8]) = "blood_ora_stmt_begin_execution";
+
+    @target(os: "linux", os: "macos")
+    pub fn stmt_execution_label(
+        stmt: u64,
+        mut buf: [u8],
+        mut out_len: u64,
+    ) = "blood_ora_stmt_execution_label";
+
+    @target(os: "linux", os: "macos")
     pub fn stmt_col_name(
         stmt: u64,
         col_pos: u32,

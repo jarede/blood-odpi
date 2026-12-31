@@ -11,10 +11,13 @@
  *   ERR code       execute fails with code
  *   ROWS n [code]  n rows of 1..n, then end of cursor (or a failed fetch)
  *   INT v | U64 v | DBL v | FLT v | TXT v | NIL    one row
- *   BIND           one row describing the last DATE/TIMESTAMP bind */
+ *   BIND           one row describing the last DATE/TIMESTAMP bind
+ * Every fetch takes at least 0.2 ms. */
+#define _POSIX_C_SOURCE 200809L
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "dpi.h"
 
@@ -141,6 +144,8 @@ static int f_query_info(dpiStmt *s, uint32_t pos, dpiQueryInfo *info) {
 }
 static int f_fetch(dpiStmt *st, int *found, uint32_t *idx) {
     fake_stmt_t *s = (fake_stmt_t *)st;
+    struct timespec pause = {0, 200000};
+    nanosleep(&pause, NULL);
     *idx = 0;
     if (s->pos < s->rows) {
         s->pos++;

@@ -38,6 +38,14 @@ typedef struct {
 typedef struct {
     blood_ora_conn_t *conn;
     dpiStmt *dpi_stmt;
+    char *exec_label;
+    size_t exec_label_len;
+    uint64_t fetch_calls;
+    uint64_t fetch_rows;
+    uint64_t fetch_ns;
+    uint64_t fetch_started_unix_ns;
+    int32_t fetch_failed;
+    int32_t fetch_ora_code;
 } blood_ora_stmt_t;
 
 static _Thread_local int32_t g_last_ora_code = 0;
@@ -1662,15 +1670,77 @@ int32_t blood_ora_stmt_fetch(
     blood_ora_stmt_t *wrap = (blood_ora_stmt_t *)(uintptr_t)stmt;
     int found = 0;
     uint32_t buf_row_index = 0;
-    if (dpiStmt_fetch(wrap->dpi_stmt, &found, &buf_row_index) < 0) {
+    if (wrap->fetch_calls++ == 0) {
+        wrap->fetch_started_unix_ns = blood_ora_unix_now_ns();
+    }
+    uint64_t t0 = blood_ora_now_ns();
+    int rc = dpiStmt_fetch(wrap->dpi_stmt, &found, &buf_row_index);
+    wrap->fetch_ns += blood_ora_now_ns() - t0;
+    if (rc < 0) {
         write_dpi_error(wrap->conn->ctx->dpi_ctx, err_buf, err_buf_len, out_err_len);
+        wrap->fetch_failed = 1;
+        wrap->fetch_ora_code = g_last_ora_code;
         return -1;
+    }
+    if (found) {
+        wrap->fetch_rows++;
     }
     *out_found = found ? 1 : 0;
     if (out_err_len) {
         *out_err_len = 0;
     }
     return 0;
+}
+
+void blood_ora_stmt_fetch_stats(
+    uint64_t stmt,
+    uint64_t *out_calls,
+    uint64_t *out_rows,
+    uint64_t *out_duration_ns,
+    uint64_t *out_started_unix_ns,
+    int32_t *out_failed,
+    int32_t *out_ora_code,
+    uint64_t *out_label_len
+) {
+    if (stmt == 0) {
+        *out_calls = 0;
+        return;
+    }
+    blood_ora_stmt_t *wrap = (blood_ora_stmt_t *)(uintptr_t)stmt;
+    *out_calls = wrap->fetch_calls;
+    *out_rows = wrap->fetch_rows;
+    *out_duration_ns = wrap->fetch_ns;
+    *out_started_unix_ns = wrap->fetch_started_unix_ns;
+    *out_failed = wrap->fetch_failed;
+    *out_ora_code = wrap->fetch_ora_code;
+    *out_label_len = (uint64_t)wrap->exec_label_len;
+}
+
+void blood_ora_stmt_begin_execution(uint64_t stmt, const uint8_t *label, size_t label_len) {
+    if (stmt == 0) {
+        return;
+    }
+    blood_ora_stmt_t *wrap = (blood_ora_stmt_t *)(uintptr_t)stmt;
+    wrap->fetch_calls = 0;
+    wrap->fetch_rows = 0;
+    wrap->fetch_ns = 0;
+    wrap->fetch_started_unix_ns = 0;
+    wrap->fetch_failed = 0;
+    wrap->fetch_ora_code = 0;
+    free(wrap->exec_label);
+    wrap->exec_label = label_len > 0 ? dup_cstr(label, label_len) : NULL;
+    wrap->exec_label_len = wrap->exec_label ? label_len : 0;
+}
+
+void blood_ora_stmt_execution_label(
+    uint64_t stmt, uint8_t *buf, size_t buf_len, uint64_t *out_len
+) {
+    if (stmt == 0) {
+        *out_len = 0;
+        return;
+    }
+    blood_ora_stmt_t *wrap = (blood_ora_stmt_t *)(uintptr_t)stmt;
+    write_bytes_out(wrap->exec_label, wrap->exec_label_len, buf, buf_len, out_len);
 }
 
 int32_t blood_ora_stmt_col_name(
@@ -2048,6 +2118,7 @@ void blood_ora_stmt_close(uint64_t stmt) {
         dpiStmt_release(wrap->dpi_stmt);
         wrap->dpi_stmt = NULL;
     }
+    free(wrap->exec_label);
     free(wrap);
 }
 

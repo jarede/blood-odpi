@@ -480,6 +480,29 @@ int32_t blood_ora_stmt_fetch(
     uint64_t *out_err_len
 );
 
+/* Fetch counters accumulated since the last blood_ora_stmt_begin_execution:
+ * calls, rows read, and time summed over dpiStmt_fetch. *out_failed is 1 when a
+ * fetch failed, with its ORA code (0 for a client-side error) in *out_ora_code. */
+void blood_ora_stmt_fetch_stats(
+    uint64_t stmt,
+    uint64_t *out_calls,
+    uint64_t *out_rows,
+    uint64_t *out_duration_ns,
+    uint64_t *out_started_unix_ns,
+    int32_t *out_failed,
+    int32_t *out_ora_code,
+    uint64_t *out_label_len
+);
+
+/* Clears the fetch counters and remembers the label of the execution they will
+ * belong to. The label is dropped if it cannot be allocated: telemetry must not
+ * fail a statement. */
+void blood_ora_stmt_begin_execution(uint64_t stmt, const uint8_t *label, size_t label_len);
+
+void blood_ora_stmt_execution_label(
+    uint64_t stmt, uint8_t *buf, size_t buf_len, uint64_t *out_len
+);
+
 int32_t blood_ora_stmt_col_name(
     uint64_t stmt,
     uint32_t col_pos,
