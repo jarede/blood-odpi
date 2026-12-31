@@ -790,6 +790,9 @@ int32_t blood_ora_stmt_bind_str_collection_by_name(
 
 uint64_t blood_ora_now_ns(void);
 
+/* Wall clock, nanoseconds since the Unix epoch. */
+uint64_t blood_ora_unix_now_ns(void);
+
 #ifdef __cplusplus
 }
 #endif

@@ -30,16 +30,29 @@ priv fn execute_scenario() needs { OracleSys, OracleObserver } fails { OracleErr
     let bad = conn.prepare("ERR 942")?
     defer bad.close()
     assert (try bad.execute()) is .Err(_)
+    let many = conn.prepare("DML 25")?
+    defer many.close()
+    assert many.execute_many(25u32)? == 25u64
+    assert many.execute_many_ext(10u32, false, false, false)?.rows_affected == 25u64
 }
 
-test "execute events carry label, rows and ORA code" {
+test "execute events carry label, rows, outcome, start time and iterations" {
     let log = std.sync.Mutex.new(Vec.new<QueryEvent>())
     let outcome = provide { OracleSys, OracleObserver.Record(log) } { try execute_scenario() }
     let events = std.sync.Mutex.into_inner(move log)
     outcome?
-    assert events.len() == 2u64
+    assert events.len() == 4u64
     assert events[0].op == "execute"
     assert events[0].label == "orders.update"
     assert events[0].rows_affected == 3u64
     assert events[1].ora_code == 942i32
+    assert !events[0].failed
+    assert events[1].failed
+    assert events[0].iterations == 0u32
+    assert events[2].iterations == 25u32
+    assert events[3].op == "execute_many_ext"
+    assert events[3].iterations == 10u32
+    // 2020-01-01 as a floor: a monotonic clock would read far lower.
+    assert events[0].started_unix_ns > 1577836800000000000u64
+    assert events[3].started_unix_ns >= events[0].started_unix_ns
 }

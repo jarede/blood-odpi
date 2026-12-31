@@ -2242,6 +2242,14 @@ uint64_t blood_ora_now_ns(void) {
     return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
 }
 
+uint64_t blood_ora_unix_now_ns(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_REALTIME, &ts) != 0) {
+        return 0;
+    }
+    return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+}
+
 /* ---- Variables (OUT / IN OUT / RETURNING INTO / SYS_REFCURSOR) ---- */
 
 typedef struct {

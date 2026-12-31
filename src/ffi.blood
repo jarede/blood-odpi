@@ -835,4 +835,7 @@ pub shareable extern service OracleSys {
 
     @target(os: "linux", os: "macos")
     pub fn now_ns() -> u64 = "blood_ora_now_ns";
+
+    @target(os: "linux", os: "macos")
+    pub fn unix_now_ns() -> u64 = "blood_ora_unix_now_ns";
 }

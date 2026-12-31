@@ -1103,7 +1103,7 @@ pub fn Stmt.describe(stmt: Stmt) -> u32 needs { OracleSys } fails { OracleError 
 }
 
 pub fn Stmt.execute(stmt: Stmt) -> ExecResult needs { OracleSys, OracleObserver } fails { OracleError } {
-    let t0 = now_ns()
+    let span = start_span()
     let num_cols: u32 = 0u32
     let rows_affected: u64 = 0u64
     let err_buf = [0u8; 1024]
@@ -1115,30 +1115,17 @@ pub fn Stmt.execute(stmt: Stmt) -> ExecResult needs { OracleSys, OracleObserver 
         mut err_buf,
         mut err_len,
     )
-    let dur = now_ns() - t0
     if rc != 0i32 {
         let err = make_stmt_err("stmt_execute", stmt.label, err_buf, err_len)
-        OracleObserver.on_event(QueryEvent {
-            op: "execute",
-            label: stmt.label.clone(),
-            duration_ns: dur,
-            rows_affected: 0u64,
-            ora_code: err.ora_code,
-        })
+        emit_op("execute", stmt.label, span, 0u64, 0u32, .Some(err.ora_code))
         fail err
     }
-    OracleObserver.on_event(QueryEvent {
-        op: "execute",
-        label: stmt.label.clone(),
-        duration_ns: dur,
-        rows_affected,
-        ora_code: 0i32,
-    })
+    emit_op("execute", stmt.label, span, rows_affected, 0u32, .None)
     ExecResult { num_cols, rows_affected }
 }
 
 pub fn Stmt.execute_autocommit(stmt: Stmt) -> ExecResult needs { OracleSys, OracleObserver } fails { OracleError } {
-    let t0 = now_ns()
+    let span = start_span()
     let num_cols: u32 = 0u32
     let rows_affected: u64 = 0u64
     let err_buf = [0u8; 1024]
@@ -1151,25 +1138,12 @@ pub fn Stmt.execute_autocommit(stmt: Stmt) -> ExecResult needs { OracleSys, Orac
         mut err_buf,
         mut err_len,
     )
-    let dur = now_ns() - t0
     if rc != 0i32 {
         let err = make_stmt_err("stmt_execute_autocommit", stmt.label, err_buf, err_len)
-        OracleObserver.on_event(QueryEvent {
-            op: "execute_autocommit",
-            label: stmt.label.clone(),
-            duration_ns: dur,
-            rows_affected: 0u64,
-            ora_code: err.ora_code,
-        })
+        emit_op("execute_autocommit", stmt.label, span, 0u64, 0u32, .Some(err.ora_code))
         fail err
     }
-    OracleObserver.on_event(QueryEvent {
-        op: "execute_autocommit",
-        label: stmt.label.clone(),
-        duration_ns: dur,
-        rows_affected,
-        ora_code: 0i32,
-    })
+    emit_op("execute_autocommit", stmt.label, span, rows_affected, 0u32, .None)
     ExecResult { num_cols, rows_affected }
 }
 
@@ -1454,7 +1428,7 @@ pub fn Stmt.bind_str_array(stmt: Stmt, pos: u32, vals: Vec<str>) needs { OracleS
 }
 
 pub fn Stmt.execute_many(stmt: Stmt, num_iters: u32) -> u64 needs { OracleSys, OracleObserver } fails { OracleError } {
-    let t0 = now_ns()
+    let span = start_span()
     let rows_affected: u64 = 0u64
     let err_buf = [0u8; 1024]
     let err_len: u64 = 0u64
@@ -1465,25 +1439,12 @@ pub fn Stmt.execute_many(stmt: Stmt, num_iters: u32) -> u64 needs { OracleSys, O
         mut err_buf,
         mut err_len,
     )
-    let dur = now_ns() - t0
     if rc != 0i32 {
         let err = make_stmt_err("stmt_execute_many", stmt.label, err_buf, err_len)
-        OracleObserver.on_event(QueryEvent {
-            op: "execute_many",
-            label: stmt.label.clone(),
-            duration_ns: dur,
-            rows_affected: 0u64,
-            ora_code: err.ora_code,
-        })
+        emit_op("execute_many", stmt.label, span, 0u64, num_iters, .Some(err.ora_code))
         fail err
     }
-    OracleObserver.on_event(QueryEvent {
-        op: "execute_many",
-        label: stmt.label.clone(),
-        duration_ns: dur,
-        rows_affected,
-        ora_code: 0i32,
-    })
+    emit_op("execute_many", stmt.label, span, rows_affected, num_iters, .None)
     rows_affected
 }
 
@@ -1504,7 +1465,7 @@ pub fn Stmt.execute_many_ext(
     if array_dml_rowcounts {
         flags = flags + MODE_EXEC_ARRAY_DML_ROWCOUNTS
     }
-    let t0 = now_ns()
+    let span = start_span()
     let rows_affected: u64 = 0u64
     let row_counts_len: u32 = 0u32
     let err_count: u32 = 0u32
@@ -1515,25 +1476,12 @@ pub fn Stmt.execute_many_ext(
         mut rows_affected, mut row_counts_len, mut err_count,
         mut err_buf, mut err_len,
     )
-    let dur = now_ns() - t0
     if rc != 0i32 {
         let err = make_stmt_err("stmt_execute_many_ext", stmt.label, err_buf, err_len)
-        OracleObserver.on_event(QueryEvent {
-            op: "execute_many_ext",
-            label: stmt.label.clone(),
-            duration_ns: dur,
-            rows_affected: 0u64,
-            ora_code: err.ora_code,
-        })
+        emit_op("execute_many_ext", stmt.label, span, 0u64, num_iters, .Some(err.ora_code))
         fail err
     }
-    OracleObserver.on_event(QueryEvent {
-        op: "execute_many_ext",
-        label: stmt.label.clone(),
-        duration_ns: dur,
-        rows_affected,
-        ora_code: 0i32,
-    })
+    emit_op("execute_many_ext", stmt.label, span, rows_affected, num_iters, .None)
 
     let row_counts: Vec<u64> = Vec.new()
     if array_dml_rowcounts && row_counts_len > 0u32 {

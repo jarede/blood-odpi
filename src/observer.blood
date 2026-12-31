@@ -7,6 +7,42 @@ pub struct QueryEvent {
     pub duration_ns: u64,
     pub rows_affected: u64,
     pub ora_code: i32,
+    /// Client-side failures have no ORA code, so `ora_code` alone does not tell success from failure.
+    pub failed: bool = false,
+    /// Wall clock at the start of the operation, in nanoseconds since the Unix epoch.
+    pub started_unix_ns: u64 = 0u64,
+    /// Array size of `execute_many` and `execute_many_ext`; 0 for every other operation.
+    pub iterations: u32 = 0u32,
+}
+
+priv struct OpSpan {
+    started_unix_ns: u64,
+    started_ns: u64,
+}
+
+priv fn start_span() -> OpSpan needs { OracleSys } {
+    OpSpan { started_unix_ns: OracleSys.unix_now_ns(), started_ns: now_ns() }
+}
+
+priv fn emit_op(
+    op: str,
+    label: str,
+    span: OpSpan,
+    rows_affected: u64,
+    iterations: u32,
+    failure_code: Option<i32>,
+) needs { OracleSys, OracleObserver } {
+    let duration_ns = now_ns() - span.started_ns
+    OracleObserver.on_event(QueryEvent {
+        op: op.clone(),
+        label: label.clone(),
+        duration_ns,
+        rows_affected,
+        ora_code: failure_code ?? 0i32,
+        failed: failure_code is .Some(_),
+        started_unix_ns: span.started_unix_ns,
+        iterations,
+    })
 }
 
 pub service OracleObserver {
@@ -19,17 +55,22 @@ pub layer OracleObserver.Noop: OracleObserver {
 
 pub layer OracleObserver.StderrLog: OracleObserver needs { std.sys.Stdio } {
     pub fn on_event(ev: QueryEvent) {
-        let ms = ev.duration_ns.to_f64() / 1000000.0
-        if ev.label.len() > 0u64 {
-            std.sys.Stdio.eprintln(
-                "oracle op=${ev.op} label=${ev.label} dur_ms=$ms rows=${ev.rows_affected} ora_code=${ev.ora_code}",
-            )
-        } else {
-            std.sys.Stdio.eprintln(
-                "oracle op=${ev.op} dur_ms=$ms rows=${ev.rows_affected} ora_code=${ev.ora_code}",
-            )
-        }
+        std.sys.Stdio.eprintln(ev.log_line())
     }
+}
+
+pub fn QueryEvent.log_line(ev: QueryEvent) -> str {
+    let ms = ev.duration_ns.to_f64() / 1000000.0
+    let line = "oracle op=${ev.op}"
+    if ev.label.len() > 0u64 {
+        line.push(" label=${ev.label}")
+    }
+    line.push(" dur_ms=$ms rows=${ev.rows_affected} ora_code=${ev.ora_code}")
+    line.push(" failed=${ev.failed} started_unix_ns=${ev.started_unix_ns}")
+    if ev.iterations > 0u32 {
+        line.push(" iterations=${ev.iterations}")
+    }
+    line
 }
 
 pub fn Stmt.execute_observed(
@@ -37,4 +78,25 @@ pub fn Stmt.execute_observed(
     label: str,
 ) -> ExecResult needs { OracleSys, OracleObserver } fails { OracleError } {
     stmt.with_label(label).execute()?
+}
+
+test "QueryEvent built with the v0.9 fields gets defaults" {
+    let ev = QueryEvent { op: "execute", label: "", duration_ns: 1500000u64, rows_affected: 2u64, ora_code: 0i32 }
+    assert !ev.failed
+    assert ev.iterations == 0u32
+    assert ev.log_line() == "oracle op=execute dur_ms=1.5 rows=2 ora_code=0 failed=false started_unix_ns=0"
+}
+
+test "QueryEvent log_line appends label and iterations when present" {
+    let ev = QueryEvent {
+        op: "execute_many",
+        label: "orders.load",
+        duration_ns: 2000000u64,
+        rows_affected: 0u64,
+        ora_code: 1i32,
+        failed: true,
+        started_unix_ns: 7u64,
+        iterations: 25u32,
+    }
+    assert ev.log_line() == "oracle op=execute_many label=orders.load dur_ms=2.0 rows=0 ora_code=1 failed=true started_unix_ns=7 iterations=25"
 }
