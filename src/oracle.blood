@@ -330,7 +330,8 @@ pub fn Context.create(client_lib_dir: str) -> Context needs { OracleSys } fails 
     Context { raw: out_ctx }
 }
 
-pub fn Context.connect(ctx: Context, cfg: Config) -> Conn needs { OracleSys } fails { OracleError } {
+pub fn Context.connect(ctx: Context, cfg: Config) -> Conn needs { OracleSys, OracleObserver } fails { OracleError } {
+    let span = start_span()
     let out_conn: u64 = 0u64
     let err_buf = [0u8; 1024]
     let err_len: u64 = 0u64
@@ -347,8 +348,11 @@ pub fn Context.connect(ctx: Context, cfg: Config) -> Conn needs { OracleSys } fa
         mut err_len,
     )
     if rc != 0i32 || out_conn == 0u64 {
-        fail make_err("conn_create", err_buf, err_len)
+        let err = make_err("conn_create", err_buf, err_len)
+        emit_op("connect", "", span, 0u64, 0u32, .Some(err.ora_code))
+        fail err
     }
+    emit_op("connect", "", span, 0u64, 0u32, .None)
     Conn { raw: out_conn }
 }
 
@@ -451,22 +455,38 @@ pub fn Conn.ping(conn: Conn) needs { OracleSys } fails { OracleError } {
     }
 }
 
-pub fn Conn.commit(conn: Conn) needs { OracleSys } fails { OracleError } {
+priv fn commit_raw(raw_conn: u64, err_op: str) needs { OracleSys, OracleObserver } fails { OracleError } {
+    let span = start_span()
     let err_buf = [0u8; 1024]
     let err_len: u64 = 0u64
-    let rc = OracleSys.conn_commit(conn.raw, mut err_buf, mut err_len)
+    let rc = OracleSys.conn_commit(raw_conn, mut err_buf, mut err_len)
     if rc != 0i32 {
-        fail make_err("conn_commit", err_buf, err_len)
+        let err = make_err(err_op, err_buf, err_len)
+        emit_op("commit", "", span, 0u64, 0u32, .Some(err.ora_code))
+        fail err
     }
+    emit_op("commit", "", span, 0u64, 0u32, .None)
 }
 
-pub fn Conn.rollback(conn: Conn) needs { OracleSys } fails { OracleError } {
+priv fn rollback_raw(raw_conn: u64, err_op: str) needs { OracleSys, OracleObserver } fails { OracleError } {
+    let span = start_span()
     let err_buf = [0u8; 1024]
     let err_len: u64 = 0u64
-    let rc = OracleSys.conn_rollback(conn.raw, mut err_buf, mut err_len)
+    let rc = OracleSys.conn_rollback(raw_conn, mut err_buf, mut err_len)
     if rc != 0i32 {
-        fail make_err("conn_rollback", err_buf, err_len)
+        let err = make_err(err_op, err_buf, err_len)
+        emit_op("rollback", "", span, 0u64, 0u32, .Some(err.ora_code))
+        fail err
     }
+    emit_op("rollback", "", span, 0u64, 0u32, .None)
+}
+
+pub fn Conn.commit(conn: Conn) needs { OracleSys, OracleObserver } fails { OracleError } {
+    commit_raw(conn.raw, "conn_commit")?
+}
+
+pub fn Conn.rollback(conn: Conn) needs { OracleSys, OracleObserver } fails { OracleError } {
+    rollback_raw(conn.raw, "conn_rollback")?
 }
 
 pub fn Conn.set_call_timeout(conn: Conn, timeout_ms: u32) needs { OracleSys } fails { OracleError } {
@@ -587,31 +607,20 @@ pub fn Conn.begin_tx(conn: Conn) -> Tx {
     Tx { raw_conn: conn.raw, committed: false }
 }
 
-pub fn Tx.commit(mut tx: Tx) needs { OracleSys } fails { OracleError } {
-    let err_buf = [0u8; 1024]
-    let err_len: u64 = 0u64
-    let rc = OracleSys.conn_commit(tx.raw_conn, mut err_buf, mut err_len)
-    if rc != 0i32 {
-        fail make_err("tx_commit", err_buf, err_len)
-    }
+pub fn Tx.commit(mut tx: Tx) needs { OracleSys, OracleObserver } fails { OracleError } {
+    commit_raw(tx.raw_conn, "tx_commit")?
     tx.committed = true
 }
 
-pub fn Tx.rollback(mut tx: Tx) needs { OracleSys } fails { OracleError } {
-    let err_buf = [0u8; 1024]
-    let err_len: u64 = 0u64
-    let rc = OracleSys.conn_rollback(tx.raw_conn, mut err_buf, mut err_len)
-    if rc != 0i32 {
-        fail make_err("tx_rollback", err_buf, err_len)
-    }
+pub fn Tx.rollback(mut tx: Tx) needs { OracleSys, OracleObserver } fails { OracleError } {
+    rollback_raw(tx.raw_conn, "tx_rollback")?
     tx.committed = true
 }
 
-pub fn Tx.rollback_if_uncommitted(tx: Tx) needs { OracleSys } {
+/// Discards a rollback failure; an observer still sees it as a failed `rollback` event.
+pub fn Tx.rollback_if_uncommitted(tx: Tx) needs { OracleSys, OracleObserver } {
     if !tx.committed {
-        let err_buf = [0u8; 1024]
-        let err_len: u64 = 0u64
-        let _ = OracleSys.conn_rollback(tx.raw_conn, mut err_buf, mut err_len)
+        let _ = try rollback_raw(tx.raw_conn, "tx_rollback")
     }
 }
 

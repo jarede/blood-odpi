@@ -15,7 +15,7 @@ priv fn offline_config(user: str) -> Config {
     }
 }
 
-priv fn offline_connect(ctx: Context, user: str) -> Conn needs { OracleSys } fails { OracleError } {
+priv fn offline_connect(ctx: Context, user: str) -> Conn needs { OracleSys, OracleObserver } fails { OracleError } {
     ctx.connect(offline_config(user))?
 }
 
@@ -41,7 +41,8 @@ test "execute events carry label, rows, outcome, start time and iterations" {
     let outcome = provide { OracleSys, OracleObserver.Record(log) } { try execute_scenario() }
     let events = std.sync.Mutex.into_inner(move log)
     outcome?
-    assert events.len() == 4u64
+    assert ops_of(events) == "connect execute execute execute_many execute_many_ext"
+    let _ = events.remove(0u64)?
     assert events[0].op == "execute"
     assert events[0].label == "orders.update"
     assert events[0].rows_affected == 3u64
@@ -55,4 +56,79 @@ test "execute events carry label, rows, outcome, start time and iterations" {
     // 2020-01-01 as a floor: a monotonic clock would read far lower.
     assert events[0].started_unix_ns > 1577836800000000000u64
     assert events[3].started_unix_ns >= events[0].started_unix_ns
+}
+
+priv fn end_tx_scenario(user: str) needs { OracleSys, OracleObserver } fails { OracleError } {
+    let ctx = Context.create("")?
+    defer ctx.close()
+    let conn = offline_connect(ctx, user)?
+    defer conn.close()
+    let _ = try conn.commit()
+    let _ = try conn.rollback()
+    {
+        let tx = conn.begin_tx()
+        defer tx.rollback_if_uncommitted()
+        let _ = try tx.commit()
+    }
+    {
+        let tx = conn.begin_tx()
+        let _ = try tx.rollback()
+    }
+    {
+        let tx = conn.begin_tx()
+        tx.rollback_if_uncommitted()
+    }
+}
+
+priv fn ops_of(events: Vec<QueryEvent>) -> str {
+    let ops: Vec<str> = Vec.new()
+    for ev in events {
+        ops.push(ev.op.clone())
+    }
+    std.text.join(ops, " ")
+}
+
+test "connect, commit and rollback succeed with one event each" {
+    let log = std.sync.Mutex.new(Vec.new<QueryEvent>())
+    let outcome = provide { OracleSys, OracleObserver.Record(log) } { try end_tx_scenario("app") }
+    let events = std.sync.Mutex.into_inner(move log)
+    outcome?
+    assert ops_of(events) == "connect commit rollback commit rollback rollback"
+    for ev in events {
+        assert !ev.failed
+        assert ev.ora_code == 0i32
+        assert ev.started_unix_ns > 0u64
+    }
+}
+
+test "failed commit and rollback are reported, with or without an ORA code" {
+    for (user, code) in [("lost", 3113i32), ("dpi", 0i32)] {
+        let log = std.sync.Mutex.new(Vec.new<QueryEvent>())
+        let outcome = provide { OracleSys, OracleObserver.Record(log) } { try end_tx_scenario(user) }
+        let events = std.sync.Mutex.into_inner(move log)
+        outcome?
+        // The failed tx.commit leaves the guard armed, hence one more rollback.
+        assert ops_of(events) == "connect commit rollback commit rollback rollback rollback"
+        for i in 1u64..events.len() {
+            assert events[i].failed
+            assert events[i].ora_code == code
+        }
+    }
+}
+
+test "connect events carry no credentials or connect string" {
+    for user in ["app", "bad"] {
+        let log = std.sync.Mutex.new(Vec.new<QueryEvent>())
+        let outcome = provide { OracleSys, OracleObserver.Record(log) } { try end_tx_scenario(user) }
+        let events = std.sync.Mutex.into_inner(move log)
+        assert (outcome is .Err(_)) == (user == "bad")
+        assert events[0].op == "connect"
+        assert events[0].failed == (user == "bad")
+        assert events[0].ora_code == (if user == "bad" { 1017i32 } else { 0i32 })
+        let shown = "${events[0]}"
+        for secret in [user.clone(), "s3cret-pw", "private-host"] {
+            assert !shown.contains(secret)
+            assert !events[0].log_line().contains(secret)
+        }
+    }
 }
